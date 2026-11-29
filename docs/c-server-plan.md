@@ -197,7 +197,7 @@ Các trường hợp dưới đây được tái hiện với tài khoản và s
 | M4 — Tham gia, lời mời và nhật ký | Có yêu cầu tham gia, mời trực tiếp, hộp thư, `activity`, chi tiết nhật ký và kiểm thử TCP với ba tài khoản | Đối chiếu đầy đủ response và hành vi của toàn bộ action qua HTTP |
 | M5 — HTTP và web | Server C phục vụ `public/`, `POST /api`, HEAD và Range. Đã thử tạo/sửa sự kiện và duyệt tham gia qua hai giao thức trên cùng SQLite. | Kiểm thử toàn bộ hành trình trong trình duyệt thật |
 | M6 — Độ bền và tải | ASan/UBSan đã chạy các kịch bản C hiện có | Fuzz, báo cáo tải và coverage, kiểm thử timeout, hoàn tất công việc đang chờ khi shutdown |
-| M7 — Chuyển mặc định | Web dùng Node, bản C chạy thử riêng | Xác nhận rubric gốc, chạy CI Linux/macOS, thử import và quy trình quay về Node |
+| M7 — Chuyển mặc định | Node mặc định, bản C chạy thử riêng. Đã đối chiếu 17 hạng mục trong rubric được cung cấp. | Chạy CI Linux/macOS, thử import và quy trình quay về Node |
 
 Không chuyển mặc định trước M6. Trong phát triển dùng HTTP 3001, TCP 4001 và DB tạm; Node tiếp tục ở 3000/4000. Không để hai server cùng ghi một nguồn dữ liệu.
 
@@ -213,7 +213,7 @@ Không chuyển mặc định trước M6. Trong phát triển dùng HTTP 3001, 
 - Đề xuất bài chạy 100 client hoạt động trong 10 phút. Đây là mục tiêu kiểm tra, chưa phải cam kết hiệu năng; ngưỡng latency chốt sau baseline M1.
 - Coverage mục tiêu >90% cho code C do dự án viết; loại dependency/generated code, đồng thời phải có coverage trên service và net framing, không chỉ tính trung bình.
 - ASan/UBSan không báo lỗi trên kịch bản đã chạy; kiểm tra leak phù hợp Linux/macOS; test không thay data.json thật.
-- Đối chiếu đủ 20 điểm theo rubric gốc. Breakdown hiện tại là bản ghi trong kế hoạch. Repo chưa có rubric gốc để xác nhận từng điểm.
+- Rubric trong ảnh có 17 hạng mục với tổng trọng số 20 điểm. [Hướng dẫn kiểm thử](huong-dan-kiem-thu.md) đối chiếu từng mục với kết quả mong đợi và đưa ra kịch bản giao nhận giữa HTTP và TCP.
 
 ## 10. Tham khảo kỹ thuật
 

@@ -46,6 +46,8 @@ Lệnh tạo tối đa 8 sự kiện công khai mẫu (7 sắp tới, 1 đã qua
 
 ## Kiểm tra
 
+[Hướng dẫn kiểm thử theo rubric](docs/huong-dan-kiem-thu.md) có các bước thao tác, kết quả mong đợi và ví dụ giao nhận giữa web, server và client TCP.
+
 ```bash
 npm test
 ```
@@ -86,6 +88,27 @@ Sau `register` hoặc `login`, truyền `data.token` vào trường `token` củ
 3. Đăng nhập tài khoản thứ hai qua TCP bằng `login`. Gửi `{"id":"join","action":"join-request","payload":{"eventId":"ID_SỰ_KIỆN"},"token":"TOKEN_KHÁCH"}`. Kiểm tra phản hồi có `id:"join"` và `ok:true`.
 4. Tải lại web của chủ sự kiện và mở **Hộp thư → Xin tham gia**. Bấm **Duyệt yêu cầu**.
 5. Qua TCP, gọi `events` kèm token của khách. Kiểm tra sự kiện có `request:"accepted"` và `joined:true`.
+
+### Dữ liệu demo cho bản C
+
+Chạy bản C với một file SQLite dành cho thử nghiệm, rồi mở terminal khác và truyền đúng đường dẫn file đang dùng:
+
+```bash
+python3 scripts/seed-c-demo.py --db evently-dev.sqlite3
+```
+
+Bộ dữ liệu thêm 10 tài khoản và 18 sự kiện. Đăng nhập bằng `linh@demo.evently.test` để thử hầu hết các chức năng. Các tài khoản demo dùng chung mật khẩu `EventlyDemo2026!`.
+
+| Muốn thử | Dữ liệu đã chuẩn bị |
+|---|---|
+| Tìm kiếm và bộ lọc | Sự kiện thuộc nhiều loại và khu vực, có cả sự kiện sắp tới, 2/14/45 ngày trước, ảnh bìa có sẵn và sự kiện không ảnh |
+| Bạn bè | Linh có 4 bạn, 2 lời mời đến và 1 lời mời đã gửi |
+| Hộp thư | Linh có 2 lời mời sự kiện và 3 yêu cầu tham gia cần duyệt. Dùng `mai@demo.evently.test` để nhận lời mời vào **Bữa tối riêng của Linh** |
+| Quyền riêng tư | `an@demo.evently.test` tổ chức **Đêm phim riêng của An** và đã mời Linh. **Bữa tối chỉ nhóm của An** không có lời mời cho Linh. Dùng `tram@demo.evently.test` để kiểm tra vai trò người ngoài |
+| Trạng thái đăng ký | Linh đang chờ duyệt **Design & Coffee**, đã tham gia **Dạo hồ sáng sớm**, và có thể gửi lại yêu cầu cho **Một ngày làm việc cùng nhau** |
+| Sửa/xóa và nhật ký | Dùng **Thử làm gốm buổi sáng** do Linh tổ chức để thử sửa hoặc xóa. Mở **Nhật ký** để xem hành động |
+
+Script chỉ thêm bộ dữ liệu một lần cho mỗi file. Dùng một file SQLite thử nghiệm mới để dựng lại các trạng thái ban đầu.
 
 ## Socket JSON Lines
 

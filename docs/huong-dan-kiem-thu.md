@@ -1,0 +1,176 @@
+# Hướng dẫn kiểm thử Evently
+
+Bản C chạy giao diện web, API HTTP và TCP JSON Lines trong cùng tiến trình. Trình duyệt gửi `POST /api`; client TCP gửi một đối tượng JSON trên mỗi dòng. Hai giao thức dùng chung bộ xử lý nghiệp vụ, tài khoản, phiên và cơ sở dữ liệu SQLite.
+
+## Đối chiếu rubric
+
+| Hạng mục | Điểm | Bằng chứng cần thấy khi demo |
+|---|---:|---|
+| Xử lý truyền dòng | 1 | Dòng JSON gửi dở chưa có phản hồi. Sau LF, server trả một dòng đúng ID. Gửi hai dòng trong một lần ghi vẫn nhận đủ hai phản hồi theo thứ tự. |
+| Cơ chế vào/ra socket trên server | 2 | `evently-server` nhận kết nối TCP, đọc và ghi qua socket. Mở hai terminal gửi đồng thời vẫn có phản hồi. Mã có socket nonblocking, `poll()`, bộ đệm và vị trí ghi tiếp. |
+| Đăng ký và quản lý tài khoản | 2 | Tạo tài khoản, từ chối email trùng, sửa tên và giới thiệu, tải lại thấy thông tin mới. |
+| Đăng nhập và quản lý phiên | 2 | Từ chối sai mật khẩu, đăng nhập đúng trả token, dùng token lấy hồ sơ, đăng xuất làm token cũ hết hiệu lực. |
+| Lấy danh sách sự kiện | 1 | Khách thấy sự kiện công khai. Thành viên thấy thêm sự kiện riêng tư mà họ được quyền xem. |
+| Tạo sự kiện | 1 | Lưu đúng tên, thời điểm, địa điểm, mô tả và chế độ Công khai hoặc Riêng tư. |
+| Sửa sự kiện | 1 | Chủ sửa sự kiện và thấy dữ liệu mới sau khi tải lại. |
+| Xóa sự kiện | 1 | Chủ xác nhận xóa. Sự kiện biến mất khỏi danh sách web và TCP. |
+| Gửi lời mời kết bạn | 1 | Người gửi thấy trạng thái đã gửi, người nhận thấy lời mời đến. |
+| Chấp nhận hoặc từ chối lời mời kết bạn | 1 | Chấp nhận tạo quan hệ hai chiều. Từ chối gỡ lời mời và hai tài khoản vẫn chưa là bạn. |
+| Hủy kết bạn | 1 | Cả hai tài khoản mất kết nối trong danh sách bạn bè. |
+| Hiển thị danh sách bạn bè | 1 | Danh sách đúng tên người đã kết bạn. |
+| Gửi lời mời tham gia sự kiện | 1 | Chủ sự kiện mời bạn, người được mời thấy đúng cuộc hẹn trong Hộp thư. |
+| Chấp nhận lời mời tham gia | 1 | Người nhận xuất hiện trong danh sách tham dự. Lời mời đã xử lý rời Hộp thư. |
+| Yêu cầu tham gia sự kiện công khai | 1 | Thành viên thấy Chờ duyệt và chủ sự kiện nhận yêu cầu. |
+| Chấp nhận yêu cầu tham gia | 1 | Chủ duyệt, người gửi thấy Đã tham gia và số người tham dự tăng một. |
+| Ghi log hoạt động | 1 | Nhật ký có hành động, người thực hiện và thời gian. Có thể đối chiếu bản ghi với ID sự kiện qua TCP. |
+| **Tổng theo rubric** | **20** | **17 hạng mục có mã triển khai.** |
+
+## Chuẩn bị hai client
+
+Nếu bản demo đã bật, mở [Evently ở cổng 3001](http://127.0.0.1:3001/#events) và dùng TCP `4001`. Để thử lại từ trạng thái ban đầu, chạy một bản riêng từ thư mục repo:
+
+```bash
+cmake -S server-c -B server-c/build
+cmake --build server-c/build
+demo_dir=$(mktemp -d "$PWD/server-c/build/acceptance.XXXXXX")
+printf 'SQLite demo: %s/evently.sqlite3\n' "$demo_dir"
+./server-c/build/evently-server --http-port 3011 --tcp-port 4011 --db "$demo_dir/evently.sqlite3"
+```
+
+Giữ server chạy. Trong terminal thứ hai, dùng đường dẫn server đã in ở dòng `SQLite demo`:
+
+```bash
+python3 scripts/seed-c-demo.py --db "/đường/dẫn/acceptance.ABC123/evently.sqlite3"
+```
+
+Với bản riêng, dùng [web cổng 3011](http://127.0.0.1:3011/#events) và thay `4001` bằng `4011` trong các lệnh TCP bên dưới. Script thêm bộ mẫu một lần cho mỗi file. Mở cửa sổ thường và cửa sổ ẩn danh để giữ hai phiên web riêng.
+
+| Tài khoản | Dùng để thử |
+|---|---|
+| `linh@demo.evently.test` | Chủ sự kiện, quản lý lời mời kết bạn và yêu cầu tham gia |
+| `an@demo.evently.test` | Bạn của Linh và chủ sự kiện riêng tư |
+| `mai@demo.evently.test` | Bạn của Linh, có lời mời vào **Bữa tối riêng của Linh** |
+| `tram@demo.evently.test` | Tài khoản ngoài nhóm, phù hợp để thử kết bạn và gửi yêu cầu tham gia |
+
+Mật khẩu chung của tài khoản demo là `EventlyDemo2026!`.
+
+## Kịch bản thao tác trên web
+
+### 1. Tài khoản và phiên
+
+1. Mở trang chủ và chọn **Đăng nhập → Đăng ký tài khoản**. Dùng email thử mới, chẳng hạn `kiemthu-01@demo.evently.test`. Kết quả đúng là vào được khu vực thành viên.
+2. Mở **Hồ sơ → Sửa hồ sơ**. Đổi tên và giới thiệu, lưu rồi tải lại. Kiểm tra cả hai giá trị mới.
+3. Đăng xuất, rồi thử đăng ký lại cùng email và đăng nhập sai mật khẩu. Cả hai yêu cầu phải báo lỗi. Đăng nhập đúng và tải lại trang để xác nhận phiên vẫn dùng được.
+4. Dùng `login` qua TCP để lấy một token thử. Gọi `me`, rồi `logout` bằng chính token đó và gọi lại `me`. Lần gọi cuối phải trả `ok:false`. Một lần đăng nhập khác sẽ tạo một phiên khác.
+
+### 2. Danh sách và quản lý sự kiện
+
+1. Ở cửa sổ chưa đăng nhập, vào **Sự kiện**. Kiểm tra tab **Sắp tới**, **Đã qua**, tìm bằng tên không dấu và lọc theo loại hoạt động hoặc khu vực. Sự kiện riêng tư của An và Linh không xuất hiện với khách.
+2. Đăng nhập Linh. Chọn **Tạo mới**, tạo một sự kiện **Công khai** trong tương lai tên **Kiểm thử công khai**, điền địa điểm và mô tả. Mở chi tiết, đối chiếu thời gian, địa điểm, chế độ hiển thị và mô tả. Cửa sổ khách phải tìm thấy sự kiện sau khi tải lại.
+3. Tạo thêm **Kiểm thử riêng tư** với chế độ **Riêng tư**. Linh thấy sự kiện. An và Trâm không thấy trước khi có lời mời. Dùng sự kiện này ở bước 4.
+4. Với sự kiện công khai vừa tạo, chọn **Chỉnh sửa** và đổi địa điểm. Kiểm tra tên và ID của sự kiện giữ nguyên, địa điểm mới xuất hiện ở web và TCP. Giữ sự kiện lại cho bước 5. Cuối buổi, mở biểu mẫu **Chỉnh sửa → Xóa sự kiện** và xác nhận xóa.
+5. Thử tạo nhưng bỏ trống tên hoặc thời gian. Giao diện phải chặn gửi. Bộ kiểm thử TCP còn gửi yêu cầu tạo sai trực tiếp và kiểm tra danh sách giữ nguyên.
+
+### 3. Bạn bè
+
+1. Với Linh, vào **Kết nối → Bạn bè**. Trên bộ mẫu mới có bốn người. Trong **Lời mời**, chấp nhận Khánh Vy và từ chối Thanh Hà. Vy vào danh sách bạn bè, Hà không vào. Cả hai lời mời rời danh sách chờ.
+2. Trong **Khám phá**, tìm Bảo Trâm, bấm **Kết bạn**. Đăng nhập Trâm ở cửa sổ thứ hai và tải lại **Kết nối → Lời mời**. Chấp nhận Linh và kiểm tra cả hai thấy nhau ở **Bạn bè**.
+3. Dùng Linh chọn **Hủy kết bạn** với Trâm, xác nhận và kiểm tra danh sách hai phía sau khi tải lại.
+
+### 4. Mời tham gia sự kiện riêng tư
+
+1. Linh mở **Kiểm thử riêng tư → Mời bạn bè**, gửi lời mời cho Mai. Sự kiện phải xuất hiện cho Mai sau khi tải lại. An vẫn không thấy sự kiện.
+2. Đăng nhập Mai, vào **Lời mời → Sự kiện** (`/#inbox`) và bấm **Tham gia** ở đúng lời mời. Kiểm tra nhãn **Đã tham gia** trên danh sách sự kiện. Linh mở lại chi tiết và kiểm tra số người tham dự tăng một.
+3. Để thử từ chối, dùng Mai từ chối lời mời có sẵn vào **Bữa tối riêng của Linh**. Sự kiện đó rời Hộp thư và danh sách sự kiện riêng tư của Mai. Dùng một sự kiện khác để lặp lại luồng mời trực tiếp.
+
+### 5. Gửi yêu cầu, xét duyệt và đọc nhật ký
+
+1. Trâm mở **Kiểm thử công khai** rồi bấm **Gửi yêu cầu tham gia**. Xác nhận sự kiện báo **Chờ duyệt** và số người tham dự giữ nguyên.
+2. Linh tải lại **Lời mời → Xin tham gia** (`/#inbox`). Bấm **Duyệt yêu cầu** cho Trâm. Trâm tải lại danh sách sự kiện và kiểm tra nhãn **Đã tham gia**. Mở chi tiết để thấy số người tham dự tăng một.
+3. Thử từ chối một yêu cầu đã seed, ví dụ yêu cầu của Hoàng Nam cho **Picnic và đọc thơ**. Đăng nhập `nam@demo.evently.test` và kiểm tra có thể gửi lại. Đăng nhập Linh để xác nhận yêu cầu mới xuất hiện.
+4. Mở **Nhật ký** (`/#activity`) bằng Linh và lọc theo **Sự kiện**, **Bạn bè** hoặc **Đăng nhập**. Tìm các thao tác vừa làm. Mỗi tài khoản thấy nhật ký của chính mình. Qua TCP, gọi `activity` với token của Linh để xem trường `action`, `at` và `detail`; bản ghi `event.create` có `detail.eventId`.
+
+## Kiểm tra giao tiếp server và client
+
+### Quan sát HTTP và TCP
+
+- Web dùng cùng địa chỉ của server C. Mở DevTools → **Network**, bật **Preserve log**, lọc `/api` rồi thực hiện một thao tác. Xem **Payload** để biết `action` và trường đã gửi, **Response** để xem `ok`, `data` hoặc `error`, và **Status** để đối chiếu mã HTTP. Chẳng hạn, `me` với token đã đăng xuất phải trả `401`. Khi chụp minh chứng, che mật khẩu và token.
+- TCP dùng `./server-c/build/evently-tcp 4001`. Dán từng JSON trên một dòng, nhấn Enter và ghép phản hồi với yêu cầu bằng `id`. Server trả `ok:true` kèm `data` hoặc `ok:false` kèm `error`.
+
+```json
+{"id":"echo-1","action":"echo","payload":{"text":"Xin chào Evently"}}
+{"id":"public-1","action":"public-events"}
+{"id":"login-1","action":"login","payload":{"email":"tram@demo.evently.test","password":"EventlyDemo2026!"}}
+{"id":"profile-1","action":"me","token":"THAY_BANG_DATA_TOKEN"}
+```
+
+`echo-1` phải trả `{"id":"echo-1","ok":true,"data":{"text":"Xin chào Evently"}}`. Sao chép `data.token` từ `login-1` trước khi gửi `profile-1`.
+
+### Chứng minh dữ liệu đi hai chiều
+
+1. **Web gửi, TCP đọc.** Linh tạo và đổi địa điểm sự kiện công khai mới trên web. Qua TCP gọi `public-events`, tìm đúng tên và đối chiếu `id`, `location`. Dùng một sự kiện mới để khách chưa có yêu cầu đang chờ.
+2. **TCP gửi, web đọc.** Qua TCP đăng nhập Trâm, dùng token đó gửi yêu cầu với ID vừa lấy. Phản hồi phải mang `id:"join-1"` và `ok:true`. Linh tải lại **Lời mời → Xin tham gia** và tìm yêu cầu mới.
+3. **Web phản hồi, TCP đọc lại.** Linh bấm **Duyệt yêu cầu**. Trên terminal, gọi `events` bằng token của Trâm, tìm cùng ID và kiểm tra `request:"accepted"`, `joined:true` và số người tăng một. Thử gửi lại yêu cầu sau khi đã tham gia và kiểm tra `ok:false`.
+
+```json
+{"id":"join-1","action":"join-request","payload":{"eventId":"THAY_BANG_ID_SU_KIEN"},"token":"THAY_BANG_TOKEN_TRAM"}
+{"id":"read-1","action":"events","token":"THAY_BANG_TOKEN_TRAM"}
+```
+
+Có thể kiểm tra chiều đăng xuất tương tự. Dùng token TCP gọi `logout`, rồi gửi nó qua HTTP. Với bản thử riêng, thay `3001` bằng `3011`.
+
+```bash
+curl -i http://127.0.0.1:3001/api \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer THAY_BANG_TOKEN_VUA_DANG_XUAT' \
+  -d '{"action":"me","payload":{}}'
+```
+
+### Kiểm tra truyền dòng trực tiếp
+
+Client C chờ từng phản hồi trước khi gửi dòng kế tiếp. Để chủ động chia một dòng và gộp nhiều dòng trong cùng một lần ghi, chạy đoạn Python dưới đây. Dùng `TCP_PORT=4011 python3 …` nếu thử bản riêng.
+
+```bash
+python3 - <<'PY'
+import json
+import os
+import select
+import socket
+
+port = int(os.environ.get("TCP_PORT", "4001"))
+
+def line(identifier, text):
+    return json.dumps(
+        {"id": identifier, "action": "echo", "payload": {"text": text}},
+        ensure_ascii=False,
+    ).encode("utf-8") + b"\n"
+
+with socket.create_connection(("127.0.0.1", port), timeout=3) as client:
+    first = line("split", "Hà Nội")
+    cut = first.index("à".encode("utf-8")) + 1
+    client.sendall(first[:cut])
+    assert not select.select([client], [], [], 0.25)[0], "Server trả lời trước khi đủ dòng"
+    client.sendall(first[cut:] + line("batch-1", "Một") + line("batch-2", "Hai"))
+
+    with client.makefile("rb") as replies:
+        for identifier, expected in [("split", "Hà Nội"), ("batch-1", "Một"), ("batch-2", "Hai")]:
+            raw = replies.readline()
+            assert raw.endswith(b"\n"), raw
+            response = json.loads(raw)
+            assert response == {"id": identifier, "ok": True, "data": {"text": expected}}, response
+            print(raw.decode("utf-8").rstrip())
+PY
+```
+
+Để kiểm tra hai client cùng lúc, mở hai terminal chạy `evently-tcp 4001`, gửi `echo` với ID khác nhau và đối chiếu mỗi terminal nhận đúng ID của mình. Có thể dùng `lsof -nP -iTCP:4001 -sTCP:LISTEN` để thấy tiến trình server đang lắng nghe. Mã socket nằm trong [main.c](../server-c/src/main.c) và [workers.c](../server-c/src/workers.c).
+
+## Kiểm thử tự động và giới hạn xác nhận
+
+```bash
+ctest --test-dir server-c/build --output-on-failure
+npm test
+```
+
+- `jsonl-envelope` kiểm tra cấu trúc phản hồi, ID, lỗi JSON và UTF-8. `tcp-stream` chạy server với cổng ngẫu nhiên và SQLite tạm. Bài này kiểm tra truyền dòng, client đọc chậm, ngắt kết nối, yêu cầu đồng thời, hết hạn phiên, nghiệp vụ TCP, tài nguyên HTTP và lượt ghi/đọc xuyên HTTP–TCP. [Mã kiểm thử C](../server-c/tests/tcp_test.py)
+- `npm test` kiểm tra bản Node và logic giao diện. Nó bổ sung bằng chứng hồi quy, còn bản C cần chạy bộ CTest riêng.
+- Độ đầy đủ ở bảng rubric là đối chiếu chức năng. Bài client đọc chậm và mã xử lý vị trí gửi hỗ trợ mục socket, còn việc ép hệ điều hành trả đúng một lần ghi thiếu hoặc `EAGAIN` vẫn là ca kiểm thử riêng. Google OAuth và nhập dữ liệu Node cũ nằm ngoài rubric trong ảnh.

@@ -47,16 +47,79 @@ function execute(action, payload={}, token='') {
   }
   const users=()=>db.users.filter(u=>u.id!==me.id);
   if(action==='users') return users().map(u=>({...publicUser(u), friendship:db.friends.some(f=>f.pair===pair(me.id,u.id))?'friends':db.friendRequests.some(r=>r.from===me.id&&r.to===u.id)?'sent':db.friendRequests.some(r=>r.from===u.id&&r.to===me.id)?'received':'none'}));
-  if(action==='friends') return db.friends.filter(f=>f.pair.split(':').includes(me.id)).map(f=>publicUser(db.users.find(u=>u.id===f.pair.split(':').find(x=>x!==me.id)))).filter(Boolean);
+  if(action==='friends') {
+    const friendIds=new Set(db.friends.flatMap(f=>{
+      const [first,second]=f.pair.split(':');
+      return first===me.id?[second]:second===me.id?[first]:[];
+    }));
+    return [...friendIds].map(friendId=>db.users.find(u=>u.id===friendId)).filter(Boolean).map(publicUser);
+  }
   if(action==='friend-requests') return db.friendRequests.filter(r=>r.to===me.id).map(r=>({...r,user:publicUser(db.users.find(u=>u.id===r.from))}));
-  if(action==='friend-request') { const target=db.users.find(u=>u.id===payload.userId); if(!target||target.id===me.id) fail('Không tìm thấy người dùng.'); if(db.friends.some(f=>f.pair===pair(me.id,target.id))) fail('Hai bạn đã là bạn bè.'); if(db.friendRequests.some(r=>r.from===me.id&&r.to===target.id)) fail('Lời mời đã được gửi.'); const r={id:id(),from:me.id,to:target.id,at:new Date().toISOString()}; db.friendRequests.push(r); log(me.id,'friend.request',{to:target.id}); save(); return {ok:true}; }
-  if(action==='friend-respond') { const r=db.friendRequests.find(x=>x.id===payload.requestId&&x.to===me.id); if(!r) fail('Lời mời không còn tồn tại.',404); db.friendRequests=db.friendRequests.filter(x=>x!==r); if(payload.accept) db.friends.push({pair:pair(r.from,r.to),at:new Date().toISOString()}); log(me.id,payload.accept?'friend.accept':'friend.reject',{from:r.from}); save(); return {ok:true}; }
+  if(action==='friend-request') {
+    const target=db.users.find(u=>u.id===payload.userId);
+    if(!target||target.id===me.id) fail('Không tìm thấy người dùng.');
+    const key=pair(me.id,target.id);
+    if(db.friends.some(f=>f.pair===key)) fail('Hai bạn đã là bạn bè.');
+    if(db.friendRequests.some(r=>pair(r.from,r.to)===key)) fail('Đã có lời mời kết bạn đang chờ.');
+    db.friendRequests.push({id:id(),from:me.id,to:target.id,at:new Date().toISOString()});
+    log(me.id,'friend.request',{to:target.id});
+    save(); return {ok:true};
+  }
+  if(action==='friend-respond') {
+    const r=db.friendRequests.find(x=>x.id===payload.requestId&&x.to===me.id);
+    if(!r) fail('Lời mời không còn tồn tại.',404);
+    const key=pair(r.from,r.to);
+    db.friendRequests=db.friendRequests.filter(x=>x!==r&&(!payload.accept||pair(x.from,x.to)!==key));
+    if(payload.accept&&!db.friends.some(f=>f.pair===key)) {
+      db.friends.push({pair:key,at:new Date().toISOString()});
+    }
+    log(me.id,payload.accept?'friend.accept':'friend.reject',{from:r.from});
+    save(); return {ok:true};
+  }
   if(action==='friend-remove') { const p=pair(me.id,payload.userId); const n=db.friends.length; db.friends=db.friends.filter(f=>f.pair!==p); if(n===db.friends.length) fail('Không tìm thấy bạn bè.',404); log(me.id,'friend.remove',{userId:payload.userId}); save(); return {ok:true}; }
-  if(action==='events') { const friends=db.friends.filter(f=>f.pair.split(':').includes(me.id)).map(f=>f.pair.split(':').find(x=>x!==me.id)); return db.events.filter(e=>e.visibility==='public'||e.owner===me.id||friends.includes(e.owner)||db.invitations.some(i=>i.eventId===e.id&&i.userId===me.id)).map(e=>({...e,ownerName:db.users.find(u=>u.id===e.owner)?.name,joined:e.attendees.includes(me.id),invitation:db.invitations.find(i=>i.eventId===e.id&&i.userId===me.id)?.status,request:db.joinRequests.find(i=>i.eventId===e.id&&i.userId===me.id)?.status})); }
-  if(action==='event-create'||action==='event-update') { let e; if(action==='event-update'){e=db.events.find(x=>x.id===payload.id&&x.owner===me.id);if(!e)fail('Không tìm thấy sự kiện.',404);} else {e={id:id(),owner:me.id,attendees:[me.id],createdAt:new Date().toISOString()};db.events.unshift(e);} const {title,description,location,startsAt,visibility}=payload; if(!title?.trim()||!location?.trim()||!startsAt) fail('Vui lòng nhập tên, thời gian và địa điểm.'); Object.assign(e,{title:title.trim(),description:(description||'').trim(),location:location.trim(),startsAt,visibility:visibility==='private'?'private':'public',category:eventFilters.category({category:payload.category??e.category}),area:String(payload.area??e.area??'').trim().slice(0,80)}); log(me.id,action==='event-create'?'event.create':'event.update',{eventId:e.id});save();return e; }
+  if(action==='events') {
+    return db.events.flatMap(e=>{
+      const invitation=db.invitations.findLast(i=>i.eventId===e.id&&i.userId===me.id);
+      const joined=e.attendees.includes(me.id);
+      if(e.visibility!=='public'&&e.owner!==me.id&&!joined
+        &&invitation?.status!=='pending'&&invitation?.status!=='accepted') return [];
+      return [{...e,ownerName:db.users.find(u=>u.id===e.owner)?.name,joined,
+        invitation:invitation?.status,
+        request:db.joinRequests.findLast(r=>r.eventId===e.id&&r.userId===me.id)?.status}];
+    });
+  }
+  if(action==='event-create'||action==='event-update') {
+    const creating=action==='event-create';
+    const existing=creating?null:db.events.find(e=>e.id===payload.id&&e.owner===me.id);
+    if(!creating&&!existing) fail('Không tìm thấy sự kiện.',404);
+    const {title,description,location,startsAt,visibility}=payload;
+    if(typeof title!=='string'||!title.trim()||typeof location!=='string'||!location.trim()
+      ||typeof startsAt!=='string'||!Number.isFinite(Date.parse(startsAt))
+      ||(description!=null&&typeof description!=='string')) {
+      fail('Vui lòng nhập tên, thời gian và địa điểm hợp lệ.');
+    }
+    const fields={title:title.trim(),description:(description??'').trim(),location:location.trim(),
+      startsAt,visibility:visibility==='private'?'private':'public',
+      category:eventFilters.category({category:payload.category??existing?.category}),
+      area:String(payload.area??existing?.area??'').trim().slice(0,80)};
+    const event=creating
+      ? {id:id(),owner:me.id,attendees:[me.id],createdAt:new Date().toISOString(),...fields}
+      : Object.assign(existing,fields);
+    if(creating) db.events.unshift(event);
+    log(me.id,creating?'event.create':'event.update',{eventId:event.id});
+    save(); return event;
+  }
   if(action==='event-delete') { const e=db.events.find(x=>x.id===payload.id&&x.owner===me.id);if(!e)fail('Không tìm thấy sự kiện của bạn.',404);db.events=db.events.filter(x=>x!==e);db.invitations=db.invitations.filter(x=>x.eventId!==e.id);db.joinRequests=db.joinRequests.filter(x=>x.eventId!==e.id);log(me.id,'event.delete',{eventId:e.id});save();return {ok:true}; }
   if(action==='invite') { const e=db.events.find(x=>x.id===payload.eventId&&x.owner===me.id);if(!e)fail('Chỉ chủ sự kiện mới có thể gửi lời mời.',403);const f=db.friends.find(x=>x.pair===pair(me.id,payload.userId));if(!f)fail('Bạn chỉ có thể mời bạn bè.');if(db.invitations.some(i=>i.eventId===e.id&&i.userId===payload.userId))fail('Lời mời đã tồn tại.');db.invitations.push({id:id(),eventId:e.id,userId:payload.userId,from:me.id,status:'pending',at:new Date().toISOString()});log(me.id,'event.invite',{eventId:e.id,userId:payload.userId});save();return {ok:true}; }
-  if(action==='invitation-respond') { const i=db.invitations.find(x=>x.id===payload.invitationId&&x.userId===me.id);if(!i)fail('Không tìm thấy lời mời.',404);i.status=payload.accept?'accepted':'declined';if(payload.accept){const e=db.events.find(x=>x.id===i.eventId);if(e&&!e.attendees.includes(me.id))e.attendees.push(me.id);}log(me.id,'event.invitation.respond',{invitationId:i.id,status:i.status});save();return {ok:true}; }
+  if(action==='invitation-respond') {
+    const invitation=db.invitations.find(i=>i.id===payload.invitationId&&i.userId===me.id&&i.status==='pending');
+    const event=invitation&&db.events.find(e=>e.id===invitation.eventId);
+    if(!event) fail('Không tìm thấy lời mời đang chờ.',404);
+    invitation.status=payload.accept?'accepted':'declined';
+    if(payload.accept&&!event.attendees.includes(me.id)) event.attendees.push(me.id);
+    log(me.id,'event.invitation.respond',{invitationId:invitation.id,status:invitation.status});
+    save(); return {ok:true};
+  }
   if(action==='join-request') { const e=db.events.find(x=>x.id===payload.eventId&&x.visibility==='public');if(!e)fail('Sự kiện công khai không tồn tại.',404);if(e.attendees.includes(me.id))fail('Bạn đã tham gia sự kiện.');if(db.joinRequests.some(r=>r.eventId===e.id&&r.userId===me.id&&r.status==='pending'))fail('Yêu cầu đang chờ duyệt.');const r={id:id(),eventId:e.id,userId:me.id,status:'pending',at:new Date().toISOString()};db.joinRequests.push(r);log(me.id,'event.join.request',{eventId:e.id});save();return {ok:true}; }
   if(action==='join-requests') { const owned=new Set(db.events.filter(e=>e.owner===me.id).map(e=>e.id));return db.joinRequests.filter(r=>owned.has(r.eventId)&&r.status==='pending').map(r=>({...r,user:publicUser(db.users.find(u=>u.id===r.userId)),event:db.events.find(e=>e.id===r.eventId)})); }
   if(action==='join-respond') { const r=db.joinRequests.find(x=>x.id===payload.requestId);const e=r&&db.events.find(x=>x.id===r.eventId&&x.owner===me.id);if(!e||r.status!=='pending')fail('Yêu cầu không còn tồn tại.',404);r.status=payload.accept?'accepted':'declined';if(payload.accept&&!e.attendees.includes(r.userId))e.attendees.push(r.userId);log(me.id,'event.join.respond',{requestId:r.id,status:r.status});save();return {ok:true}; }

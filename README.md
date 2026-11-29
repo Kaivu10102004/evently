@@ -1,6 +1,6 @@
 # Evently
 
-Ứng dụng quản lý sự kiện và kết nối bạn bè, giao diện tiếng Việt.
+Evently là ứng dụng web tiếng Việt để khám phá sự kiện, lên lịch gặp gỡ và kết nối bạn bè. Khách có thể xem sự kiện công khai. Thành viên có thể tổ chức sự kiện, gửi yêu cầu tham gia, kết bạn và nhận lời mời.
 
 ## Chạy ứng dụng
 
@@ -10,13 +10,28 @@ Yêu cầu Node.js 18 trở lên. Không cần cài package ngoài.
 npm start
 ```
 
-Mở `http://localhost:3000`. Máy chủ socket TCP dùng giao thức JSON Lines lắng nghe tại `127.0.0.1:4000`.
+Mở `http://localhost:3000`. Client TCP trên cùng máy kết nối đến `127.0.0.1:4000` bằng JSON Lines. Đặt `PORT` để đổi cổng web và `SOCKET_PORT` để đổi cổng TCP.
 
 ## Giao diện sự kiện
 
 Mở `http://localhost:3000/#events` để khám phá sự kiện công khai. Danh sách mặc định hiển thị theo **dòng thời gian dọc**, nhóm theo ngày, ở tab **Sắp tới**. Bấm **Bộ lọc** cạnh ô tìm kiếm để mở bảng có nhóm mục bên trái và các ô chọn bên phải. Có thể chọn nhiều loại hoạt động, khoảng thời gian và khu vực, xem trước số kết quả rồi bấm **Áp dụng**. Đóng bảng sẽ bỏ các thay đổi chưa áp dụng; có thể gỡ từng điều kiện hoặc xóa tất cả. Bộ lọc dùng được cả khi chưa đăng nhập. Chuyển sang sự kiện đã qua để lọc 7/30 ngày gần đây. Khi tạo/sửa sự kiện, có thể chọn loại hoạt động và nhập khu vực.
 
-Không cần đăng nhập để xem danh sách hoặc chi tiết sự kiện công khai. Khi chọn tham gia hoặc tạo sự kiện, ứng dụng mở popup đăng nhập. Đăng nhập thành công sẽ đưa bạn trở lại sự kiện đã chọn; yêu cầu tham gia vẫn cần được gửi riêng.
+Khách có thể xem danh sách và chi tiết sự kiện công khai. Khi chọn tham gia hoặc tạo sự kiện, ứng dụng mở hộp thoại đăng nhập. Đăng nhập thành công sẽ mở lại sự kiện đã chọn hoặc mở biểu mẫu tạo sự kiện, tùy thao tác ban đầu. Thành viên bấm **Gửi yêu cầu tham gia** để chủ sự kiện xét duyệt.
+
+## Checklist chức năng
+
+| Chức năng | Node (web và TCP) | C (web và TCP) |
+|---|---|---|
+| Đăng ký, đăng nhập bằng email, đăng xuất, sửa tên và giới thiệu | Có | Có |
+| Xem sự kiện công khai, xem chi tiết, tìm kiếm và lọc | Có | Dùng cùng giao diện và API |
+| Tạo, sửa và xóa sự kiện công khai hoặc riêng tư | Có | Có |
+| Gửi yêu cầu tham gia, duyệt hoặc từ chối | Có | Có |
+| Tìm bạn, gửi và trả lời lời mời kết bạn, hủy kết bạn | Có | Có |
+| Mời trực tiếp bạn bè và trả lời lời mời trong hộp thư | Có | Có |
+| Xem và lọc nhật ký cá nhân | Có | Dùng cùng giao diện. `activity` trả 100 mục gần nhất. |
+| Ảnh bìa sự kiện | Hiển thị ảnh có sẵn trên dữ liệu mẫu | Có trường `cover` trong dữ liệu trả về khi sự kiện đã có ảnh |
+
+Sự kiện riêng tư chỉ hiển thị với chủ sự kiện, người có lời mời đang chờ hoặc đã chấp nhận, và người đã tham gia. Nút Google trên giao diện hiện là chỗ giữ cho tích hợp OAuth. Xem [checklist kỹ thuật và lịch sử sửa lỗi](docs/c-server-plan.md).
 
 ## Dữ liệu sự kiện mẫu
 
@@ -27,7 +42,7 @@ npm run seed:demo
 npm start
 ```
 
-Lệnh thêm 8 sự kiện công khai mẫu (7 sắp tới, 1 đã qua), dùng múi giờ Việt Nam và không tạo trùng khi chạy lại. Dữ liệu hiện có được giữ nguyên; bản sao trước khi thêm được lưu vào thư mục tạm. Sự kiện mẫu có mô tả nhận diện riêng. `data.json` vẫn được bỏ qua bởi Git.
+Lệnh tạo tối đa 8 sự kiện công khai mẫu (7 sắp tới, 1 đã qua) theo múi giờ Việt Nam. Khi chạy lại, lệnh dùng lại bản ghi mẫu, cập nhật lịch và điền loại hoạt động hoặc khu vực còn thiếu. Lệnh sao lưu file hiện có vào thư mục tạm trước khi ghi thay đổi. Git bỏ qua file `data.json` mặc định.
 
 ## Kiểm tra
 
@@ -35,7 +50,42 @@ Lệnh thêm 8 sự kiện công khai mẫu (7 sắp tới, 1 đã qua), dùng m
 npm test
 ```
 
-Bộ kiểm tra API dùng dữ liệu tạm, độc lập với `data.json` của ứng dụng.
+Bộ kiểm tra Node bao gồm API HTTP chạy trên cổng cục bộ tạm và các bài kiểm tra logic giao diện mô phỏng DOM. Kiểm thử API dùng dữ liệu tạm. Kiểm thử TCP C dùng cổng cục bộ và SQLite tạm.
+
+## Máy chủ C đang phát triển
+
+Bản C phục vụ giao diện `public/` ở [http://127.0.0.1:3001](http://127.0.0.1:3001) và nhận TCP JSON Lines ở `127.0.0.1:4001`. Hai cổng dùng chung SQLite `evently-dev.sqlite3` theo mặc định. Tạo tài khoản riêng khi thử C. Công cụ nhập tài khoản, sự kiện và token từ `data.json` vẫn đang chờ.
+
+Build cần CMake 3.16+, trình biên dịch C11, json-c 0.16+, llhttp, SQLite 3.38+ và OpenSSL 1.1.1+. Cài Python 3 để CTest đăng ký bài `tcp-stream`, gồm kiểm thử TCP, HTTP và luồng qua cả hai cổng. Nếu thiếu Python, CTest chỉ chạy `jsonl-envelope`. Trên macOS với Homebrew, truyền `-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"` nếu CMake cần đường dẫn OpenSSL.
+
+```bash
+cmake -S server-c -B server-c/build
+cmake --build server-c/build
+ctest --test-dir server-c/build --output-on-failure
+./server-c/build/evently-server --http-port 3001 --tcp-port 4001 --db evently-dev.sqlite3
+```
+
+Trong terminal khác, gửi một yêu cầu thử qua client C:
+
+```bash
+printf '%s\n' '{"id":"demo","action":"echo","payload":{"text":"Xin chào Evently"}}' | ./server-c/build/evently-tcp 4001
+```
+
+Sau `register` hoặc `login`, truyền `data.token` vào trường `token` của các yêu cầu cần đăng nhập. TCP hỗ trợ nhiều yêu cầu JSON Lines trên cùng kết nối. Thêm `-DEVENTLY_SANITIZE=ON` khi cấu hình một thư mục build riêng để chạy ASan và UBSan.
+
+- `public-events` dùng được với khách. `events` liệt kê sự kiện công khai và sự kiện riêng tư mà tài khoản được quyền xem.
+- `event-create` và `event-update` dùng `title`, `location`, `startsAt` theo giờ UTC (ví dụ `2032-02-29T08:00:00.000Z`), `visibility`, `description`, `category` và `area`. Khi sửa hoặc xóa, truyền thêm `id` của sự kiện.
+- `join-request` dùng `eventId`. Chủ sự kiện dùng `join-requests` để xem yêu cầu chờ duyệt rồi gọi `join-respond` với `requestId` và `accept` kiểu boolean.
+- `users`, `friends` và `friend-requests` trả danh bạ và lời mời kết bạn đến. Dùng `userId` cho `friend-request` hoặc `friend-remove`. Với `friend-respond`, gửi `requestId` và `accept`.
+- Chủ sự kiện gọi `invite` với `eventId` và `userId` của bạn bè. Người nhận xem `inbox` và gọi `invitation-respond` với `invitationId` và `accept`. Mỗi cặp sự kiện và người nhận có một lời mời trực tiếp. Yêu cầu tự tham gia sự kiện công khai có thể gửi lại sau khi bị từ chối.
+
+### Thử giao nhận giữa web và TCP
+
+1. Đăng nhập bằng tài khoản chủ sự kiện trên web C, tạo một sự kiện **Công khai** ở tương lai.
+2. Mở `./server-c/build/evently-tcp 4001` trong terminal và gửi `{"id":"list","action":"public-events"}`. Tìm tên vừa tạo trong `data` và chép `id` của sự kiện.
+3. Đăng nhập tài khoản thứ hai qua TCP bằng `login`. Gửi `{"id":"join","action":"join-request","payload":{"eventId":"ID_SỰ_KIỆN"},"token":"TOKEN_KHÁCH"}`. Kiểm tra phản hồi có `id:"join"` và `ok:true`.
+4. Tải lại web của chủ sự kiện và mở **Hộp thư → Xin tham gia**. Bấm **Duyệt yêu cầu**.
+5. Qua TCP, gọi `events` kèm token của khách. Kiểm tra sự kiện có `request:"accepted"` và `joined:true`.
 
 ## Socket JSON Lines
 
@@ -45,11 +95,14 @@ Mỗi yêu cầu là một JSON object trên một dòng, gồm `id`, `action`, 
 {"id":"1","action":"register","payload":{"name":"Minh Anh","email":"minh@example.com","password":"matkhau123"}}
 ```
 
-Dữ liệu được lưu tại `data.json` cạnh mã nguồn; có thể đổi bằng biến môi trường `DATA_FILE`. Web API ở `POST /api`, body có dạng `{ "action": "...", "payload": {} }`; token gửi trong `Authorization: Bearer ...`.
+Riêng bản Node lưu dữ liệu tại `data.json` ở thư mục gốc của repo. Đặt `DATA_FILE` để dùng file khác và dùng cùng giá trị khi chạy các lệnh seed. API web trên cả Node và C dùng `POST /api` với body `{ "action": "...", "payload": {} }` và token trong header `Authorization: Bearer ...`.
+
+Phản hồi TCP thành công có dạng `{"id":"1","ok":true,"data":{}}` và phản hồi lỗi có dạng `{"id":"1","ok":false,"error":"..."}`. Bản C giữ ID hợp lệ khi trả lỗi nghiệp vụ. Bản Node hiện trả `id:null` khi xử lý lỗi TCP.
 
 ## Dữ liệu mẫu bạn bè và lời mời
 
-Dừng server rồi chạy `npm run seed:social`, sau đó `npm start`.
-Lệnh dùng tài khoản có phiên đăng nhập còn hạn gần nhất (hoặc tài khoản thật đầu tiên), thêm 8 hồ sơ mẫu, 4 bạn bè, 2 lời mời kết bạn, 6 sự kiện tự tổ chức, 2 lời mời tham gia và 3 yêu cầu chờ duyệt. Có cả sự kiện Public/Private, sự kiện đã tham gia và yêu cầu đã gửi.
+Đăng ký ít nhất một tài khoản trên bản Node, rồi dừng server và chạy `npm run seed:social`. Mở lại bằng `npm start`. Lệnh chọn tài khoản từ phiên còn hạn được lưu sau cùng, hoặc tài khoản thường đầu tiên nếu không có phiên phù hợp.
+
+Bộ dữ liệu mẫu gồm 8 hồ sơ, 4 bạn bè, 2 lời mời kết bạn đến và 1 lời mời đã gửi. Tài khoản được chọn có 6 sự kiện mẫu tự tổ chức, 2 lời mời tham gia nhận được và 2 lời mời đã gửi, 3 yêu cầu chờ duyệt và 1 yêu cầu tham gia đã gửi. Lệnh cũng tạo hoặc cập nhật bộ sự kiện công khai của `seed:demo`.
 
 Dữ liệu hiện có được sao lưu vào thư mục tạm trước khi thêm. Các bản ghi mẫu có khóa nhận diện để tránh tạo trùng. Ảnh bìa SVG được lưu trong `public/assets/events`; có thể tạo lại bằng `python3 scripts/generate-demo-covers.py`.

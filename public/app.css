@@ -1746,8 +1746,7 @@
 /* These small, code-native animals live only in the decorative landscape. */
 .meadow-wildlife { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; user-select: none; }
 .meadow-wildlife img { display: block; width: 100%; height: auto; pointer-events: none; }
-.meadow-creature { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
-@media(max-width:600px){.meadow-creature{object-fit:cover;object-position:58% center}}
+.meadow-creature { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: var(--meadow-position); pointer-events: none; }
 .meadow-butterfly { position: absolute; width: clamp(15px,1.7vw,28px); animation: meadow-drift 12s ease-in-out infinite; }
 .meadow-butterfly > img { animation: meadow-flutter 1.9s ease-in-out infinite; transform-origin: 50% 55%; }
 .butterfly-one { left: 36%; bottom: 43%; }
@@ -1969,9 +1968,6 @@ body { font-family:'Evently Sans',Arial,sans-serif; }
 .event-filter-groups>button[aria-selected=true] { background:#f0f4eb; color:var(--ui-accent); }
 .filter-apply { background:var(--ui-accent); border-color:var(--ui-accent); border-radius:10px; }
 .filter-apply:hover { background:#3a5239; border-color:#3a5239; }
-.landing { background:#fff; }
-.hero-copy h1 { font:650 clamp(44px,5.5vw,76px)/1.12 'Evently Sans',Arial,sans-serif; color:#303d2d; letter-spacing:-.055em; }
-.hero-description { color:#717a6d; }
 .overlay { background:#24302450; }
 button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,.auth-dialog :focus-visible { outline-color:#637b4c; }
 @media(max-width:1000px) {

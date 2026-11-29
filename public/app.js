@@ -47,21 +47,18 @@ function emptyState(title, copy, action = '', label = '') {
   return `<div class="empty-state"><span class="empty-symbol" aria-hidden="true">${icons.calendar}</span><h3>${esc(title)}</h3><p>${esc(copy)}</p>${action ? `<button class="btn secondary" data-action="${action}">${esc(label)} ${arrowRight}</button>` : ''}</div>`;
 }
 function landing() {
-  const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>';
   return `<main class="landing">
     <header class="landing-nav">
       ${brand()}
       <nav aria-label="Điều hướng chính">
-        <a class="current" href="#hero-heading" aria-current="page">Khám phá</a>
-        <button data-action="browse-events">Sự kiện</button>
+        <button type="button" data-action="browse-events">Sự kiện</button>
       </nav>
-      <button class="black-pill nav-cta" data-action="open-login">Đăng nhập</button>
     </header>
     <section class="landing-hero" aria-labelledby="hero-heading">
       <div class="hero-copy">
         <h1 id="hero-heading">Hẹn nhau nhé.</h1>
         <p class="hero-description">Sự kiện nhỏ. Kỷ niệm dài.</p>
-        <button class="black-pill hero-cta" data-action="open-login">Đăng nhập ${arrow}</button>
+        <button type="button" class="black-pill hero-cta" data-action="open-login">Đăng nhập ${arrowRight}</button>
       </div>
       <div class="meadow-wrap">${meadowArt()}</div>
     </section>

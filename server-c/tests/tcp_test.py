@@ -1,0 +1,427 @@
+"""Exercise framing and lifecycle through the actual TCP listener."""
+
+import json
+import http.client
+import sqlite3
+import socket
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+SERVER, CLI = sys.argv[1:]
+
+
+def request(identifier, **payload):
+    return json.dumps(
+        {"id": identifier, "action": "echo", "payload": payload},
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+
+def read(stream):
+    line = stream.readline()
+    assert line.endswith(b"\n"), line
+    return json.loads(line)
+
+
+def reply(identifier, **payload):
+    return {"id": identifier, "ok": True, "data": payload}
+
+
+def open_connection(port):
+    return socket.create_connection(("127.0.0.1", port), timeout=5)
+
+
+def check_connection(port, identifier):
+    with open_connection(port) as conn, conn.makefile("rb") as stream:
+        conn.sendall(request(identifier) + b"\n")
+        assert read(stream) == reply(identifier)
+
+
+def run(port):
+    with open_connection(port) as conn, conn.makefile("rb") as stream:
+        for byte in request(0, text="Đi bộ ở Hà Nội") + b"\r\n":
+            conn.sendall(bytes([byte]))
+        assert read(stream) == reply(0, text="Đi bộ ở Hà Nội")
+
+        conn.sendall(b"\r\n" + request(1) + b"\n{bad\n" + request(2) + b"\n")
+        assert read(stream) == reply(1)
+        assert read(stream)["id"] is None
+        assert read(stream) == reply(2)
+
+        prefix, suffix = request(3, text="").split(b'""')
+        text = "/" * (64 * 1024 - len(prefix) - len(suffix) - 2)
+        exact_limit = prefix + b'"' + text.encode() + b'"' + suffix
+        conn.sendall(exact_limit + b"\r\n" + request(4) + b"\n")
+        conn.shutdown(socket.SHUT_WR)
+        assert read(stream) == reply(3, text=text)
+        assert read(stream) == reply(4)
+        assert stream.read() == b""
+
+    with open_connection(port) as conn, conn.makefile("rb") as stream:
+        conn.sendall(b" " * (64 * 1024 + 1))
+        assert read(stream)["ok"] is False
+        assert stream.read() == b""
+
+    with open_connection(port) as conn, conn.makefile("rb") as stream:
+        conn.sendall(request(5))
+        conn.shutdown(socket.SHUT_WR)
+        assert read(stream)["ok"] is False
+        assert stream.read() == b""
+
+    # A client that disconnects during output must not affect other clients.
+    with open_connection(port) as conn:
+        conn.sendall(exact_limit + b"\n")
+
+    # A client that retains large responses must not stall other connections.
+    with open_connection(port) as slow, ThreadPoolExecutor(max_workers=16) as pool:
+        slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        slow.sendall((exact_limit + b"\n") * 12)
+        list(pool.map(lambda identifier: check_connection(port, identifier), range(32)))
+
+    cli = subprocess.run(
+        [CLI, str(port)], input=b"\n" + request(6) + b"\n" + request(7),
+        capture_output=True, check=True, timeout=5,
+    )
+    assert [json.loads(line) for line in cli.stdout.splitlines()] == [reply(6), reply(7)]
+
+
+@contextmanager
+def start_server(path):
+    with subprocess.Popen(
+        [SERVER, "--tcp-port", "0", "--http-port", "0", "--db", str(path),
+         "--public-dir", str(Path(__file__).resolve().parents[2] / "public")],
+        stdout=subprocess.PIPE, text=True,
+    ) as server:
+        try:
+            assert server.stdout is not None
+            ready = server.stdout.readline().strip()
+            assert ready.startswith("Evently C TCP: 127.0.0.1:"), ready
+            web = server.stdout.readline().strip()
+            assert web.startswith("Evently C web: http://127.0.0.1:"), web
+            yield int(ready.rsplit(":", 1)[1]), int(web.rsplit(":", 1)[1])
+        finally:
+            if server.poll() is None:
+                server.terminate()
+            assert server.wait(timeout=5) == 0
+
+
+def call(port, action, payload=None, token=None):
+    message = {"id": action, "action": action, "payload": payload or {}, "token": token}
+    with open_connection(port) as conn, conn.makefile("rb") as stream:
+        conn.sendall(json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n")
+        response = read(stream)
+    assert response["id"] == action, response
+    return response
+
+
+def check_account_flows(port, path):
+    credentials = {"email": "LE@example.test", "password": "Mật khẩu hợp lệ!"}
+    registration = {"name": "  Lê Hà  ", **credentials}
+    assert call(port, "me")["ok"] is False
+    assert call(port, "register", {**registration, "password": "short"})["ok"] is False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: call(port, "register", registration), range(2)))
+    assert sum(response["ok"] for response in results) == 1, results
+    created = next(response["data"] for response in results if response["ok"])
+    token = created["token"]
+    user = created["user"]
+    assert user == {"id": user["id"], "name": "Lê Hà", "email": "le@example.test"}
+    assert len(token) == 64
+    assert call(port, "me", token=token)["data"] == {**user, "bio": ""}
+
+    assert call(port, "profile-update", {"name": " "}, token)["ok"] is False
+    assert call(port, "profile-update", {"name": "Lê Hà", "bio": "ớ" * 201}, token)["ok"] is False
+    updated = call(port, "profile-update", {"name": " Hà Lê ", "bio": " Xin chào "}, token)
+    assert updated["data"] == {**user, "name": "Hà Lê", "bio": "Xin chào"}
+    assert call(port, "login", {**credentials, "password": "wrong"})["ok"] is False
+    second = call(port, "login", credentials)["data"]["token"]
+    assert second != token
+    assert call(port, "logout", token=token)["data"] == {"ok": True}
+    assert call(port, "me", token=token)["ok"] is False
+    assert call(port, "me", token=second)["data"]["name"] == "Hà Lê"
+
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM users").fetchone() == (1,)
+        assert db.execute("SELECT typeof(token_digest), length(token_digest) FROM sessions").fetchall() == [
+            ("blob", 32),
+        ]
+        db.execute("UPDATE sessions SET expires_at=0")
+        assert db.execute("SELECT action FROM activity_logs ORDER BY rowid").fetchall() == [
+            ("account.register",), ("auth.login",), ("auth.logout",),
+        ]
+        # Hash generated by Node's scryptSync with the literal salt string and key length 64.
+        db.execute(
+            "INSERT INTO users(id,name,email,salt,password_hash) VALUES(?,?,?,?,?)",
+            (
+                "legacy-user", "Legacy User", "legacy@example.test",
+                "0123456789abcdef0123456789abcdef",
+                "dea9197e21e94864cf5999b077f0584ed58c70d9ff9ffd8344972c843cbf0543e0b"
+                "a49ac9441a8eb615ae39280102f06c783ccf885cac01fa71e09a4ff47e89e",
+            ),
+        )
+    assert call(port, "me", token=second)["ok"] is False
+    legacy = call(port, "login", {"email": "legacy@example.test", "password": "fixture-password"})
+    assert legacy["data"]["user"]["id"] == "legacy-user"
+    return call(port, "login", credentials)["data"]["token"], updated["data"]
+
+
+def check_event_flows(port, path, owner):
+    visitor = call(port, "register", {
+        "name": "Khách", "email": "guest@example.test", "password": "disposable-password",
+    })["data"]["token"]
+    fields = {
+        "title": " Cà phê cuối tuần ", "description": " Hẹn gặp nhé ",
+        "location": " Hà Nội ",
+        "startsAt": (datetime.now(timezone.utc) + timedelta(days=7))
+        .isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "visibility": "public", "category": "social", "area": " Tây Hồ ",
+    }
+    assert call(port, "event-create", fields)["ok"] is False
+    assert call(port, "events")["ok"] is False
+    assert call(port, "event-create", {**fields, "startsAt": "2031-02-29T08:00:00Z"}, owner)["ok"] is False
+    assert call(port, "events", token=owner)["data"] == []
+    public = call(port, "event-create", fields, owner)["data"]
+    private = call(port, "event-create", {
+        **fields, "title": "Sự kiện riêng tư", "visibility": "private",
+    }, owner)["data"]
+    assert public["attendees"] == [public["owner"]]
+    assert public["joined"] is True
+    assert public["description"] == "Hẹn gặp nhé"
+    assert public["title"] == "Cà phê cuối tuần"
+
+    guests = call(port, "public-events")["data"]
+    assert len(guests) == 1
+    assert guests[0] == {
+        "id": public["id"], "title": "Cà phê cuối tuần", "description": "Hẹn gặp nhé",
+        "location": "Hà Nội", "startsAt": fields["startsAt"], "visibility": "public",
+        "category": "social", "area": "Tây Hồ", "ownerName": "Hà Lê", "attendeeCount": 1,
+    }
+    assert [event["id"] for event in call(port, "events", token=visitor)["data"]] == [public["id"]]
+    assert {event["id"] for event in call(port, "events", token=owner)["data"]} == {
+        public["id"], private["id"],
+    }
+    assert call(port, "join-request", {"eventId": private["id"]}, visitor)["ok"] is False
+    assert call(port, "join-request", {"eventId": public["id"]}, owner)["ok"] is False
+    assert call(port, "join-request", {"eventId": public["id"]})["ok"] is False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        submissions = list(pool.map(
+            lambda _: call(port, "join-request", {"eventId": public["id"]}, visitor), range(2),
+        ))
+    assert sum(response["ok"] for response in submissions) == 1
+    assert call(port, "join-requests", token=visitor)["data"] == []
+    pending = call(port, "join-requests", token=owner)["data"]
+    assert len(pending) == 1
+    assert pending[0]["event"]["id"] == public["id"]
+    assert pending[0]["user"]["email"] == "guest@example.test"
+    decision = {"requestId": pending[0]["id"], "accept": False}
+    assert call(port, "join-respond", decision, visitor)["ok"] is False
+    assert call(port, "join-respond", decision, owner)["ok"] is True
+    assert call(port, "events", token=visitor)["data"][0]["request"] == "declined"
+    assert call(port, "join-request", {"eventId": public["id"]}, visitor)["ok"] is True
+    pending = call(port, "join-requests", token=owner)["data"]
+    decision = {"requestId": pending[0]["id"], "accept": True}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        approvals = list(pool.map(lambda _: call(port, "join-respond", decision, owner), range(2)))
+    assert sum(response["ok"] for response in approvals) == 1
+    assert call(port, "join-requests", token=owner)["data"] == []
+    joined = call(port, "events", token=visitor)["data"][0]
+    assert joined["joined"] and joined["request"] == "accepted"
+    assert call(port, "public-events")["data"][0]["attendeeCount"] == 2
+    past = call(port, "event-create", {**fields, "startsAt": "2000-01-01T00:00:00Z"}, owner)["data"]
+    assert call(port, "join-request", {"eventId": past["id"]}, visitor)["ok"] is False
+    assert call(port, "event-delete", {"id": past["id"]}, owner)["ok"] is True
+
+    edits = {key: value for key, value in fields.items() if key not in ("category", "area")}
+    edits.update(id=public["id"], title="Hẹn cà phê")
+    assert call(port, "event-update", edits, visitor)["ok"] is False
+    updated = call(port, "event-update", edits, owner)["data"]
+    assert (updated["title"], updated["category"], updated["area"]) == (
+        "Hẹn cà phê", "social", "Tây Hồ",
+    )
+    assert call(port, "event-delete", {"id": public["id"]}, visitor)["ok"] is False
+    assert call(port, "event-delete", {"id": public["id"]}, owner)["data"] == {"ok": True}
+    assert call(port, "public-events")["data"] == []
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT event_id FROM event_attendees").fetchall() == [(private["id"],)]
+        assert db.execute("SELECT count(*) FROM join_requests").fetchone() == (0,)
+    return private["id"]
+
+
+def check_social_flows(port, owner, profile, private_event):
+    def register(name):
+        return call(port, "register", {
+            "name": name, "email": f"{name}@example.test", "password": "disposable-password",
+        })["data"]
+
+    friend, outsider = register("friend"), register("outsider")
+    friend_token, friend_id = friend["token"], friend["user"]["id"]
+    outsider_token, outsider_id = outsider["token"], outsider["user"]["id"]
+    assert call(port, "users")["ok"] is False
+    assert call(port, "friend-request", {"userId": profile["id"]}, owner)["ok"] is False
+    assert call(port, "friend-request", {"userId": outsider_id}, owner)["ok"] is True
+    [declined_request] = call(port, "friend-requests", token=outsider_token)["data"]
+    assert call(port, "friend-respond", {
+        "requestId": declined_request["id"], "accept": False,
+    }, outsider_token)["ok"] is True
+    assert call(port, "friends", token=outsider_token)["data"] == []
+
+    def connect(peer, peer_id):
+        direction = [(owner, peer_id), (peer, profile["id"])]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(
+                lambda item: call(port, "friend-request", {"userId": item[1]}, item[0]), direction,
+            ))
+        assert sum(response["ok"] for response in results) == 1
+        sender, recipient = (owner, peer) if results[0]["ok"] else (peer, owner)
+        incoming = call(port, "friend-requests", token=recipient)["data"]
+        assert len(incoming) == 1 and incoming[0]["user"]["id"] == incoming[0]["from"]
+        assert call(port, "inbox", token=recipient)["data"]["friendRequests"] == 1
+        payload = {"requestId": incoming[0]["id"], "accept": True}
+        assert call(port, "friend-respond", payload, sender)["ok"] is False
+        assert call(port, "friend-respond", payload, recipient)["ok"] is True
+        assert call(port, "friend-respond", payload, recipient)["ok"] is False
+        assert call(port, "inbox", token=recipient)["data"]["friendRequests"] == 0
+        assert any(user["id"] == peer_id and user["friendship"] == "friends"
+                   for user in call(port, "users", token=owner)["data"])
+
+    def can_view(token):
+        return any(event["id"] == private_event
+                   for event in call(port, "events", token=token)["data"])
+
+    def send_invite(user_id, token=owner):
+        return call(port, "invite", {"eventId": private_event, "userId": user_id}, token)
+
+    connect(friend_token, friend_id)
+    assert not can_view(friend_token)
+    assert not can_view(outsider_token)
+    assert send_invite(outsider_id)["ok"] is False
+    assert send_invite(friend_id, outsider_token)["ok"] is False
+    assert send_invite(friend_id)["ok"] is True
+    assert send_invite(friend_id)["ok"] is False
+    assert can_view(friend_token) and not can_view(outsider_token)
+    [invitation] = call(port, "inbox", token=friend_token)["data"]["invitations"]
+    assert invitation["from"]["id"] == profile["id"]
+    assert invitation["event"]["id"] == private_event
+    response = {"invitationId": invitation["id"], "accept": True}
+    assert call(port, "invitation-respond", response, outsider_token)["ok"] is False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        answers = list(pool.map(
+            lambda _: call(port, "invitation-respond", response, friend_token), range(2),
+        ))
+    assert sum(answer["ok"] for answer in answers) == 1
+    assert call(port, "inbox", token=friend_token)["data"]["invitations"] == []
+    accepted = next(event for event in call(port, "events", token=friend_token)["data"]
+                    if event["id"] == private_event)
+    assert accepted["joined"] and accepted["invitation"] == "accepted"
+    assert accepted["attendeeCount"] == 2
+
+    connect(outsider_token, outsider_id)
+    assert send_invite(outsider_id)["ok"] is True
+    [invite_to_decline] = call(port, "inbox", token=outsider_token)["data"]["invitations"]
+    assert call(port, "invitation-respond", {
+        "invitationId": invite_to_decline["id"], "accept": False,
+    }, outsider_token)["ok"] is True
+    assert not can_view(outsider_token)
+    assert call(port, "friend-remove", {"userId": friend_id}, owner)["ok"] is True
+    assert call(port, "friends", token=friend_token)["data"] == []
+    assert can_view(friend_token)
+
+    activity = call(port, "activity", token=owner)["data"]
+    assert all(entry["actor"] == profile["id"] for entry in activity)
+    assert activity[0]["action"] == "friend.remove" and activity[0]["detail"] == {"userId": friend_id}
+    assert any(entry["action"] == "event.invite" and entry["detail"]["eventId"] == private_event
+               for entry in activity)
+
+
+def web_call(port, method, path, body=None, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+        response = conn.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+    finally:
+        conn.close()
+
+
+def check_shared_web(tcp_port, web_port):
+    def api(action, payload=None, token=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        status, _, data = web_call(web_port, "POST", "/api",
+                                   json.dumps({"action": action, "payload": payload or {}}), headers)
+        return status, json.loads(data)
+
+    status, headers, html = web_call(web_port, "GET", "/")
+    assert status == 200 and "text/html" in headers["Content-Type"] and b"/app.js" in html
+    assert web_call(web_port, "GET", "/app.js?dev=1")[0] == 200
+    status, headers, data = web_call(web_port, "HEAD", "/assets/meadow-loop.mp4")
+    assert status == 200 and headers["Content-Type"] == "video/mp4"
+    assert int(headers["Content-Length"]) > 16 and data == b""
+    status, headers, data = web_call(web_port, "GET", "/assets/meadow-loop.mp4",
+                                     headers={"Range": "bytes=0-15"})
+    assert status == 206 and len(data) == 16 and headers["Content-Range"].startswith("bytes 0-15/")
+    assert web_call(web_port, "GET", "/assets/meadow-loop.mp4", headers={"Range": "bytes=-0"})[0] == 416
+    assert web_call(web_port, "GET", "/api")[0] == 405
+    assert api("me")[0] == 401
+
+    details = {"name": "Web TCP Demo", "email": "webtcp@example.test", "password": "disposable-password"}
+    status, registered = api("register", details)
+    assert status == 200 and "id" not in registered
+    token = registered["data"]["token"]
+    assert call(tcp_port, "me", token=token)["data"]["name"] == details["name"]
+    status, created = api("event-create", {
+        "title": "Gửi từ web", "location": "Hà Nội",
+        "startsAt": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z"),
+    }, token)
+    assert status == 200, created
+    event = created["data"]
+    listed = call(tcp_port, "public-events")["data"]
+    assert any(item["id"] == event["id"] and item["title"] == "Gửi từ web" for item in listed)
+    assert call(tcp_port, "event-update", {**event, "title": "Sửa qua TCP"}, token)["ok"]
+    assert any(item["id"] == event["id"] and item["title"] == "Sửa qua TCP"
+               for item in api("public-events")[1]["data"])
+    visitor = call(tcp_port, "register", {
+        "name": "TCP Visitor", "email": "tcpvisitor@example.test", "password": "disposable-password",
+    })["data"]["token"]
+    assert call(tcp_port, "join-request", {"eventId": event["id"]}, visitor)["ok"]
+    [pending] = api("join-requests", token=token)[1]["data"]
+    assert pending["eventId"] == event["id"]
+    assert api("join-respond", {"requestId": pending["id"], "accept": True}, token)[0] == 200
+    joined = next(item for item in call(tcp_port, "events", token=visitor)["data"]
+                  if item["id"] == event["id"])
+    assert joined["joined"] and joined["request"] == "accepted"
+    assert call(tcp_port, "logout", token=token)["ok"]
+    assert api("me", token=token)[0] == 401
+
+    body = b'{"action":"public-events","payload":{}}'
+    with open_connection(web_port) as conn:
+        conn.sendall(b"POST /api HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+                     + f"Content-Length: {len(body)}\r\n\r\n".encode())
+        for byte in body:
+            conn.sendall(bytes([byte]))
+        response = http.client.HTTPResponse(conn)
+        response.begin()
+        assert response.status == 200 and json.loads(response.read())["ok"]
+    return event["id"]
+
+
+with tempfile.TemporaryDirectory(prefix="evently-c-") as directory:
+    database = Path(directory) / "evently.sqlite3"
+    with start_server(database) as (port, web):
+        run(port)
+        session, profile = check_account_flows(port, database)
+        private_event = check_event_flows(port, database, session)
+        check_social_flows(port, session, profile, private_event)
+        shared_event = check_shared_web(port, web)
+    with start_server(database) as (port, web):
+        assert call(port, "me", token=session)["data"] == profile
+        assert {event["id"] for event in call(port, "events", token=session)["data"]} == {
+            private_event, shared_event,
+        }

@@ -2,3 +2,6 @@ node_modules/
 data.json
 .DS_Store
 .env
+/server-c/build*/
+/evently-dev.sqlite3
+/evently-dev.sqlite3-*

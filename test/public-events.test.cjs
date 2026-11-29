@@ -82,4 +82,41 @@ test('public discovery keeps participation and private data behind authenticatio
     listed=(await call('public-events')).data.find(e=>e.id===created.data.id);
     assert.equal(listed.category,'books');assert.equal(listed.area,'Cầu Giấy');
   });
+  await t.test('a private event requires an invitation and each invitation can be answered once', async () => {
+    const host=(await call('login',{email:'host@example.test',password})).data.token;
+    const token=visitor.data.token;
+    assert.equal((await call('friend-request',{userId:'visitor'},host)).ok,true);
+    assert.equal((await call('friend-request',{userId:'host'},token)).ok,false);
+    const [friendRequest]=(await call('friend-requests',{},token)).data;
+    assert.equal((await call('friend-respond',{requestId:friendRequest.id,accept:true},token)).ok,true);
+    assert.deepEqual((await call('friends',{},host)).data.map(user=>user.id),['visitor']);
+    const privateView=async()=> (await call('events',{},token)).data.find(event=>event.id==='private-event');
+    assert.equal(await privateView(),undefined);
+    assert.equal((await call('invite',{eventId:'private-event',userId:'visitor'},host)).ok,true);
+    const [invite]=(await call('inbox',{},token)).data.invitations;
+    assert.equal((await privateView()).invitation,'pending');
+    assert.equal((await call('invitation-respond',{invitationId:invite.id,accept:true},token)).ok,true);
+    assert.equal((await call('invitation-respond',{invitationId:invite.id,accept:false},token)).ok,false);
+    assert.equal((await privateView()).invitation,'accepted');
+    assert.equal((await privateView()).joined,true);
+  });
+  await t.test('invalid event creation changes no data and resubmission shows the latest join status', async () => {
+    const host=(await call('login',{email:'host@example.test',password})).data.token;
+    const token=visitor.data.token;
+    const before=fs.readFileSync(file,'utf8');
+    const events=(await call('events',{},host)).data;
+    for(const invalid of [{},{title:'Invalid date',location:'Hà Nội',startsAt:'invalid'}]) {
+      assert.equal((await call('event-create',invalid,host)).ok,false);
+      assert.deepEqual((await call('events',{},host)).data,events);
+      assert.equal(fs.readFileSync(file,'utf8'),before);
+    }
+    const event=(await call('event-create',{
+      title:'Another event',location:'Hà Nội',startsAt:new Date(Date.now()+86400000).toISOString()
+    },host)).data;
+    assert.equal((await call('join-request',{eventId:event.id},token)).ok,true);
+    const [pending]=(await call('join-requests',{},host)).data;
+    assert.equal((await call('join-respond',{requestId:pending.id,accept:false},host)).ok,true);
+    assert.equal((await call('join-request',{eventId:event.id},token)).ok,true);
+    assert.equal((await call('events',{},token)).data.find(item=>item.id===event.id).request,'pending');
+  });
 });

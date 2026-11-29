@@ -73,6 +73,12 @@ def run(port):
         assert read(stream)["ok"] is False
         assert stream.read() == b""
 
+    with open_connection(port) as conn, conn.makefile("rb") as stream:
+        conn.sendall(b" \t" + request(8) + b"\n")
+        assert read(stream) == reply(8)
+        conn.sendall(b" " * (64 * 1024 + 1) + b"\n")
+        assert read(stream)["ok"] is False
+
     # A client that disconnects during output must not affect other clients.
     with open_connection(port) as conn:
         conn.sendall(exact_limit + b"\n")
@@ -88,6 +94,39 @@ def run(port):
         capture_output=True, check=True, timeout=5,
     )
     assert [json.loads(line) for line in cli.stdout.splitlines()] == [reply(6), reply(7)]
+
+
+def check_startup_errors(path, tcp_port):
+    def fails(command, diagnostic, **kwargs):
+        process = subprocess.run(command, capture_output=True, timeout=5, **kwargs)
+        assert process.returncode != 0 and diagnostic in process.stderr, process.stderr
+
+    fails([CLI, "-1"], b"Usage:")
+    fails([SERVER, "--tcp-port", "invalid"], b"Usage:")
+    fails([SERVER, "--tcp-port", str(tcp_port)], b"TCP listener")
+    fails([SERVER, "--tcp-port", "0", "--http-port", "0", "--db", str(path / "missing" / "db")],
+          b"Could not initialize")
+    fails([SERVER, "--tcp-port", "0", "--http-port", "0", "--db", str(path),
+           "--public-dir", str(path / "missing")], b"Could not start Evently HTTP")
+    with socket.socket() as unserved:
+        unserved.bind(("127.0.0.1", 0))
+        unserved_port = unserved.getsockname()[1]
+    fails([CLI, str(unserved_port)], b"connect:")
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        unused.listen()
+        unused.settimeout(5)
+        with subprocess.Popen([CLI, str(unused.getsockname()[1])], stdin=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as client:
+            client.stdin.write(b"{}\n")
+            client.stdin.flush()
+            conn, _ = unused.accept()
+            with conn:
+                conn.settimeout(5)
+                assert conn.recv(128)
+                conn.sendall(b'{"ok":true')
+            _, stderr = client.communicate(timeout=5)
+            assert client.returncode != 0 and b"TCP connection closed" in stderr
 
 
 @contextmanager
@@ -348,6 +387,51 @@ def web_call(port, method, path, body=None, headers=None):
         conn.close()
 
 
+def check_http_edges(port):
+    assert web_call(port, "OPTIONS", "/api")[0] == 204
+    assert web_call(port, "POST", "/")[0] == 405
+    assert web_call(port, "GET", "/static-does-not-exist")[0] == 404
+    assert web_call(port, "GET", "/assets")[0] == 404
+    assert web_call(port, "GET", "/assets//meadow-loop.mp4")[0] == 404
+    assert web_call(port, "GET", "/%61pp%2Ejs")[0] == 200
+    assert web_call(port, "GET", "/%")[0] == 400
+    assert web_call(port, "GET", "/%XX")[0] == 400
+    assert web_call(port, "GET", "/%00")[0] == 400
+    assert web_call(port, "POST", "/api", body=b'{"action":"unknown"}')[0] == 404
+    assert web_call(port, "POST", "/api", body=b'{"action":"me"}',
+                    headers={"Authorization": "Invalid"})[0] == 401
+
+    movie = "/assets/meadow-loop.mp4"
+    total = int(web_call(port, "HEAD", movie)[1]["Content-Length"])
+    for value, start, end in (("bytes=-16", total-16, total-1),
+                              (f"bytes={total-8}-", total-8, total-1),
+                              (f"bytes={total-4}-{total+2}", total-4, total-1)):
+        status, headers, body = web_call(port, "GET", movie, headers={"Range": value})
+        assert status == 206 and headers["Content-Range"] == f"bytes {start}-{end}/{total}"
+        assert len(body) == end-start+1
+    for value in ("rows=0-1", "bytes=1", "bytes=9-1", "bytes=x-9", "bytes=999999999999999999999-"):
+        assert web_call(port, "HEAD", movie, headers={"Range": value})[0] == 416, value
+
+    def read_raw(request, status, short_write=False):
+        with open_connection(port) as conn:
+            conn.sendall(request)
+            if short_write:
+                conn.shutdown(socket.SHUT_WR)
+            response = http.client.HTTPResponse(conn)
+            response.begin()
+            assert response.status == status, (status, response.status)
+            response.read()
+
+    prefix = b"POST /api HTTP/1.1\r\nHost: localhost\r\n"
+    read_raw(prefix + b"Expect: 100-continue\r\nContent-Length: 2\r\n\r\n", 417)
+    read_raw(prefix + b"Content-Length: 65537\r\n\r\n", 413)
+    read_raw(prefix + b"Content-Length: 8\r\n\r\n{}", 400, short_write=True)
+    read_raw(prefix + b"Authorization: Bearer a\r\nAuthorization: Bearer b\r\n\r\n", 400)
+    read_raw(prefix + b"Authorization: " + b"a" * 161 + b"\r\n\r\n", 431)
+    read_raw(prefix + b"X-Test: " + b"x" * 8192 + b"\r\n\r\n", 431)
+    read_raw(prefix + (b"X-Test: " + b"x" * 6000 + b"\r\n") * 3 + b"\r\n", 431)
+
+
 def check_shared_web(tcp_port, web_port):
     def api(action, payload=None, token=None):
         headers = {"Content-Type": "application/json"}
@@ -416,6 +500,8 @@ with tempfile.TemporaryDirectory(prefix="evently-c-") as directory:
     database = Path(directory) / "evently.sqlite3"
     with start_server(database) as (port, web):
         run(port)
+        check_startup_errors(database, port)
+        check_http_edges(web)
         session, profile = check_account_flows(port, database)
         private_event = check_event_flows(port, database, session)
         check_social_flows(port, session, profile, private_event)

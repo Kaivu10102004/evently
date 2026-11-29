@@ -5,17 +5,22 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void check(const char *request, const char *expected)
+static void check_bytes(const char *request, size_t length, const char *expected)
 {
-    struct json_object *response = jsonl_respond(NULL, request, strlen(request));
+    struct json_object *response = jsonl_respond(NULL, request, length);
     struct json_object *target = json_tokener_parse(expected);
     if (!response || !target || !json_object_equal(response, target)) {
-        fprintf(stderr, "Request: %s\nExpected: %s\nReceived: %s\n", request, expected,
+        fprintf(stderr, "Request (%zu bytes): %.80s\nExpected: %s\nReceived: %s\n", length, request, expected,
                 response ? json_object_to_json_string(response) : "(none)");
         exit(EXIT_FAILURE);
     }
     json_object_put(response);
     json_object_put(target);
+}
+
+static void check(const char *request, const char *expected)
+{
+    check_bytes(request, strlen(request), expected);
 }
 
 int main(void)
@@ -36,6 +41,15 @@ int main(void)
     check("{} {}", "{\"id\":null,\"ok\":false,\"error\":\"Yêu cầu phải là một đối tượng JSON hợp lệ.\"}");
     check("{\"action\":\"echo\",\"payload\":{\"value\":NaN}}",
           "{\"id\":null,\"ok\":false,\"error\":\"Yêu cầu phải là một đối tượng JSON hợp lệ.\"}");
+    check("{\"action\":\"echo\",\"payload\":{\"value\":[1,NaN]}}",
+          "{\"id\":null,\"ok\":false,\"error\":\"Yêu cầu phải là một đối tượng JSON hợp lệ.\"}");
+    check("{\"id\":2}", "{\"id\":2,\"ok\":false,\"error\":\"Yêu cầu cần có action.\"}");
+    static const char nul[] = "{\"action\":\"echo\"}\0{}";
+    check_bytes(nul, sizeof(nul) - 1,
+                "{\"id\":null,\"ok\":false,\"error\":\"JSON không hợp lệ.\"}");
+    static const char oversized[EVENTLY_LINE_LIMIT + 1] = {0};
+    check_bytes(oversized, sizeof(oversized),
+                "{\"id\":null,\"ok\":false,\"error\":\"Dòng JSON vượt quá 64 KiB.\"}");
     check("{\"bad\":\"\xff\"}", "{\"id\":null,\"ok\":false,\"error\":\"Yêu cầu phải là một đối tượng JSON hợp lệ.\"}");
     return EXIT_SUCCESS;
 }

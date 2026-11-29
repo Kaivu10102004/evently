@@ -196,7 +196,7 @@ Các trường hợp dưới đây được tái hiện với tài khoản và s
 | M3 — Sự kiện và bạn bè | CRUD, danh sách công khai/thành viên, sáu action kết bạn, kiểm thử gửi yêu cầu ngược chiều | Nguồn dữ liệu ảnh bìa cho bản C |
 | M4 — Tham gia, lời mời và nhật ký | Có yêu cầu tham gia, mời trực tiếp, hộp thư, `activity`, chi tiết nhật ký và kiểm thử TCP với ba tài khoản | Đối chiếu đầy đủ response và hành vi của toàn bộ action qua HTTP |
 | M5 — HTTP và web | Server C phục vụ `public/`, `POST /api`, HEAD và Range. Đã thử tạo/sửa sự kiện và duyệt tham gia qua hai giao thức trên cùng SQLite. | Kiểm thử toàn bộ hành trình trong trình duyệt thật |
-| M6 — Độ bền và tải | ASan/UBSan đã chạy các kịch bản C hiện có | Fuzz, báo cáo tải và coverage, kiểm thử timeout, hoàn tất công việc đang chờ khi shutdown |
+| M6 — Độ bền và tải | ASan/UBSan qua kiểm thử. Line coverage toàn CTest 91,32%, unit nghiệp vụ/JSON/SQLite 92,21%. Đã chạy tải đọc hỗn hợp với 100 client trong 60 giây. | Fuzz, tải ghi và truyền video, đo trên Linux, kiểm thử timeout và hoàn tất công việc đang chờ khi shutdown |
 | M7 — Chuyển mặc định | Node mặc định, bản C chạy thử riêng. Đã đối chiếu 17 hạng mục trong rubric được cung cấp. | Chạy CI Linux/macOS, thử import và quy trình quay về Node |
 
 Không chuyển mặc định trước M6. Trong phát triển dùng HTTP 3001, TCP 4001 và DB tạm; Node tiếp tục ở 3000/4000. Không để hai server cùng ghi một nguồn dữ liệu.
@@ -211,7 +211,7 @@ Không chuyển mặc định trước M6. Trong phát triển dùng HTTP 3001, 
 - Đồng thời: đăng ký cùng email, request kết bạn ngược chiều, duyệt join hai lần, xóa event khi người khác tham gia.
 - Tải: thử 10/50/100/200 TCP client; phân biệt kết nối idle và client đang request; có churn và slow clients. Đo p50/p95/p99, throughput, lỗi, CPU, RSS, số fd, thời gian chờ queue/DB; ghi cấu hình máy và workload.
 - Đề xuất bài chạy 100 client hoạt động trong 10 phút. Đây là mục tiêu kiểm tra, chưa phải cam kết hiệu năng; ngưỡng latency chốt sau baseline M1.
-- Coverage mục tiêu >90% cho code C do dự án viết; loại dependency/generated code, đồng thời phải có coverage trên service và net framing, không chỉ tính trung bình.
+- Kiểm tra line coverage >90% cho mã C do dự án viết. Báo cáo hiển thị từng file của server và client TCP, đồng thời có chế độ đo unit test riêng. [Lệnh chạy và kết quả](huong-dan-kiem-thu.md#đo-coverage-mã-c)
 - ASan/UBSan không báo lỗi trên kịch bản đã chạy; kiểm tra leak phù hợp Linux/macOS; test không thay data.json thật.
 - Rubric trong ảnh có 17 hạng mục với tổng trọng số 20 điểm. [Hướng dẫn kiểm thử](huong-dan-kiem-thu.md) đối chiếu từng mục với kết quả mong đợi và đưa ra kịch bản giao nhận giữa HTTP và TCP.
 

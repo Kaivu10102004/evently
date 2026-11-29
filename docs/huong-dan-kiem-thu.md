@@ -171,6 +171,40 @@ ctest --test-dir server-c/build --output-on-failure
 npm test
 ```
 
-- `jsonl-envelope` kiểm tra cấu trúc phản hồi, ID, lỗi JSON và UTF-8. `tcp-stream` chạy server với cổng ngẫu nhiên và SQLite tạm. Bài này kiểm tra truyền dòng, client đọc chậm, ngắt kết nối, yêu cầu đồng thời, hết hạn phiên, nghiệp vụ TCP, tài nguyên HTTP và lượt ghi/đọc xuyên HTTP–TCP. [Mã kiểm thử C](../server-c/tests/tcp_test.py)
+- `jsonl-envelope` kiểm tra cấu trúc phản hồi, ID, lỗi JSON và UTF-8. `services` gọi trực tiếp bộ xử lý nghiệp vụ để kiểm tra đầu vào, giới hạn phản hồi và rollback khi SQLite từ chối thao tác. `tcp-stream` chạy server với cổng ngẫu nhiên và SQLite tạm để kiểm tra truyền dòng, client đọc chậm, ngắt kết nối, yêu cầu đồng thời, hết hạn phiên, HTTP và lượt ghi/đọc xuyên HTTP–TCP. [Unit nghiệp vụ](../server-c/tests/services_test.c), [kiểm thử TCP và HTTP](../server-c/tests/tcp_test.py)
 - `npm test` kiểm tra bản Node và logic giao diện. Nó bổ sung bằng chứng hồi quy, còn bản C cần chạy bộ CTest riêng.
 - Độ đầy đủ ở bảng rubric là đối chiếu chức năng. Bài client đọc chậm và mã xử lý vị trí gửi hỗ trợ mục socket, còn việc ép hệ điều hành trả đúng một lần ghi thiếu hoặc `EAGAIN` vẫn là ca kiểm thử riêng. Google OAuth và nhập dữ liệu Node cũ nằm ngoài rubric trong ảnh.
+
+### Đo coverage mã C
+
+Dùng Clang, `llvm-profdata`, `llvm-cov` và Python 3. Script in coverage theo file, lưu báo cáo JSON trong thư mục build và trả mã lỗi nếu **line coverage ≤ 90%**.
+
+```bash
+sh scripts/coverage-c.sh
+```
+
+Toàn bộ CTest đạt **91,32% line coverage** (1.926/2.109 dòng) và **71,57% branch coverage** trên macOS arm64. Phạm vi gồm server C và client TCP viết trong repo. Mã test và các thư viện bên ngoài nằm ngoài mẫu đo.
+
+Hai nhóm unit test đạt **92,21% line coverage** (1.054/1.143 dòng) trên các module nghiệp vụ, SQLite và JSON mà chúng liên kết. Chạy `sh scripts/coverage-c.sh --unit-only` để kiểm tra riêng. Các module socket, HTTP và client TCP nằm trong phép đo toàn bộ CTest.
+
+### Kiểm tra tải
+
+```bash
+cmake -S server-c -B server-c/build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build server-c/build-release
+python3 server-c/tests/load_test.py --server server-c/build-release/evently-server \
+  --clients 10 50 100 --duration 10
+```
+
+Script tự bật một server C với cổng loopback ngẫu nhiên, thêm dữ liệu vào SQLite tạm và dừng server sau phép đo. Mỗi client giữ một kết nối TCP và gửi tuần tự. Mặc định, khoảng 90% yêu cầu là TCP `echo` và 10% là HTTP `public-events` trên 13 sự kiện công khai. Script kiểm tra ID, nội dung phản hồi, lỗi và timeout. Kết quả JSON ghi số yêu cầu hợp lệ, yêu cầu/giây và p50/p95/p99 theo từng giao thức. Mọi lỗi phản hồi làm bài test thất bại.
+
+Kết quả lần chạy trên macOS 26.1, Apple M1 Pro 8 nhân, RAM 16 GB, client và server cùng máy:
+
+| Client đồng thời | Giây mỗi lượt | Yêu cầu hợp lệ | Lỗi | Yêu cầu/giây | p95 | p99 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10 | 10 | 214.709 | 0 | 21.467 | 0,89 ms | 1,19 ms |
+| 50 | 10 | 228.298 | 0 | 22.825 | 4,40 ms | 5,42 ms |
+| 100 | 10 | 237.737 | 0 | 23.762 | 8,78 ms | 10,30 ms |
+| 100 | 60 | 1.375.425 | 0 | 22.923 | 9,00 ms | 11,41 ms |
+
+Dùng `--http-every 0` cho tải TCP thuần, `--http-every 1` cho tải HTTP đọc danh sách, hoặc `--max-p95-ms` nếu buổi nghiệm thu có ngưỡng độ trễ. Kết quả trên đo tải đọc cục bộ, còn đăng nhập scrypt, ghi SQLite đồng thời và truyền video cần workload riêng. [Mã bài tải](../server-c/tests/load_test.py)

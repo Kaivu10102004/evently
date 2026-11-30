@@ -1,15 +1,22 @@
 const icons={spark:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></svg>',calendar:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>',users:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM20 8v6m3-3h-6"/></svg>',bell:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>',plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg>',pin:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>',clock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',arrow:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m9 18 6-6-6-6"/></svg>',check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m5 12 4 4L19 6"/></svg>',search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>'};
 
 const eventFilters = window.EventlyFilters;
-const memberPages=['events','profile','friends','inbox','activity'];
+const memberPages=['events','profile','friends','inbox','activity','admin'];
 const state = {
   token: localStorage.getItem('evently-token') || '', user: null, page: memberPages.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home',
   events: [], friends: [], users: [], invitations: [], friendRequests: [], joinRequests: [], activity: [],
+  adminSummary:null, adminLoading:false, adminError:'',
   activityPage:1,activityFilter:'all',friendTab:'friends',friendPage:1,friendSort:'name', query: '', eventPeriod: 'upcoming', eventSelection: eventFilters.emptySelection(), eventFilterDraft: null, eventFilterGroup: 'categories', inboxTab: 'all', authMode: 'login', authOpen: false, authIntent: null, eventsLoading: false, eventsError: ''
 };
 const app = document.querySelector('#app');
 const modalRoot = document.querySelector('#modal-root');
 let toastTimer, returnFocus, publicLoadId = 0;
+let activityRevision = 0, loadedActivityRevision = -1;
+const memberReads = new Map();
+const memberResources = {
+  events:'events',friends:'friends',users:'users','friend-requests':'friendRequests',
+  'join-requests':'joinRequests',activity:'activity',inbox:'invitations'
+};
 const arrowRight = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>';
 const closeIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>';
 const logoutIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 4H5v16h5m4-12 4 4-4 4m-6-4h10"/></svg>';
@@ -140,7 +147,7 @@ function interfaceAccents() {
 }
 function shell(content) {
   const pending = state.invitations.length + state.friendRequests.length + state.joinRequests.length;
-  const nav = mobile => `${navButton('home','Tổng quan','spark',0,mobile)}${navButton('events','Sự kiện','calendar',0,mobile)}${navButton('friends','Bạn bè','users',0,mobile)}${navButton('inbox','Lời mời','bell',pending,mobile)}`;
+  const nav = mobile => `${navButton('home','Tổng quan','spark',0,mobile)}${navButton('events','Sự kiện','calendar',0,mobile)}${navButton('friends','Bạn bè','users',0,mobile)}${navButton('inbox','Lời mời','bell',pending,mobile)}${state.user.isAdmin?navButton('admin','Quản trị','check',0,mobile):''}`;
   app.innerHTML = `<div class="workspace"><header class="app-header"><button class="wordmark-button" data-page="home" aria-label="Evently · Tổng quan">${brand()}</button><nav class="app-nav" aria-label="Điều hướng chính">${nav(false)}</nav><div class="member-header-actions"><button type="button" class="profile-button" data-action="account" aria-label="Tài khoản của ${esc(state.user.name)}">${avatar(state.user)}<span>${esc(state.user.name.split(' ').slice(-2).join(' '))}</span></button><button type="button" class="header-logout" data-action="logout">${logoutIcon} Đăng xuất</button></div></header>
     <main class="workspace-main ${state.page==='events'?'events-main':''}">${interfaceAccents()}${content}</main><footer class="app-footer"><span class="footer-wordmark">evently</span><span></span><button class="quiet-link" data-action="account">Tài khoản ${arrowRight}</button></footer><nav class="mobile-app-nav" aria-label="Điều hướng trên điện thoại">${nav(true)}</nav></div>`;
 }
@@ -163,7 +170,7 @@ function featuredEvent(e) {
   return `<section class="featured-event"><button class="feature-image" data-action="detail" data-id="${e.id}" aria-label="Xem ${esc(e.title)}"><img src="/assets/meadow-poster.jpg" alt=""><span class="feature-date"><b>${d.day}</b><span>${d.month}</span></span></button><div class="feature-copy"><p class="overline">${e.joined || e.owner===state.user.id ? 'CUỘC HẸN GẦN NHẤT' : 'KHÁM PHÁ MỘT CUỘC HẸN'}</p><h2>${esc(e.title)}</h2><p class="feature-summary">${esc(e.description || 'Một dịp để gặp gỡ và dành thời gian cho nhau.')}</p><div class="feature-meta"><span>${icons.clock}${esc(d.weekday)}, ${esc(d.time)}</span><span>${icons.pin}${esc(e.location)}</span></div><div class="feature-bottom"><span class="status-label">${eventStatus(e) || (e.visibility==='public'?'Công khai':'Riêng tư')}</span><button class="quiet-link" data-action="detail" data-id="${e.id}">Xem cuộc hẹn ${arrowRight}</button></div></div></section>`;
 }
 function activityList(items = state.activity.slice(0,4)) {
-  const labels = {'account.register':'Tạo tài khoản Evently','auth.login':'Đăng nhập vào không gian của bạn','auth.logout':'Đăng xuất','event.create':'Tạo một cuộc hẹn mới','event.update':'Cập nhật thông tin sự kiện','event.delete':'Xóa một sự kiện','friend.request':'Gửi lời mời kết bạn','friend.accept':'Chấp nhận lời mời kết bạn','friend.reject':'Từ chối lời mời kết bạn','friend.remove':'Cập nhật danh sách bạn bè','event.invite':'Mời bạn bè tham gia sự kiện','event.invitation.respond':'Phản hồi lời mời tham gia','event.join.request':'Gửi yêu cầu tham gia','event.join.respond':'Phản hồi yêu cầu tham gia'};
+  const labels = {'account.register':'Tạo tài khoản Evently','auth.login':'Đăng nhập vào không gian của bạn','auth.logout':'Đăng xuất','event.create':'Tạo một cuộc hẹn mới','event.update':'Cập nhật thông tin sự kiện','event.delete':'Xóa một sự kiện','friend.request':'Gửi lời mời kết bạn','friend.accept':'Chấp nhận lời mời kết bạn','friend.reject':'Từ chối lời mời kết bạn','friend.remove':'Cập nhật danh sách bạn bè','event.invite':'Mời bạn bè tham gia sự kiện','event.invitation.respond':'Phản hồi lời mời tham gia','event.join.request':'Gửi yêu cầu tham gia','event.join.respond':'Phản hồi yêu cầu tham gia','admin.reset-test':'Khôi phục dữ liệu mẫu'};
   return items.map(a=>`<li><span class="activity-dot" aria-hidden="true"></span><div><p>${labels[a.action] || 'Cập nhật hoạt động'}</p><time datetime="${esc(a.at)}">${dateParts(a.at).short} · ${dateParts(a.at).time}</time></div></li>`).join('') || '<li class="muted-copy">Những hoạt động mới sẽ xuất hiện ở đây.</li>';
 }
 function activityPage() {
@@ -335,14 +342,99 @@ function inboxPage() {
 function render() {
   window.EventlyMeadow?.stop();
   if (!state.user) { if(state.page==='events')publicShell(eventsPage());else {app.innerHTML=landing();requestAnimationFrame(()=>{if(!state.authOpen)window.EventlyMeadow?.mount();});}return; }
-  shell(({home,events:eventsPage,friends:friendsPage,inbox:inboxPage,profile:profilePage,activity:activityPage})[state.page]());
+  shell(({home,events:eventsPage,friends:friendsPage,inbox:inboxPage,profile:profilePage,activity:activityPage,admin:adminPage})[state.page]());
 }
-async function refresh() {
+function adminPage() {
+  if(!state.user?.isAdmin)
+    return pageIntro('','Quản trị','Bạn cần đăng nhập bằng tài khoản quản trị.',false);
+  const summary=state.adminSummary;
+  const count=new Intl.NumberFormat('vi-VN');
+  const metrics=[
+    ['users','Tài khoản'],['activeSessions','Phiên còn hiệu lực'],['publicEvents','Sự kiện công khai'],
+    ['privateEvents','Sự kiện riêng tư'],['pendingJoinRequests','Yêu cầu tham gia chờ duyệt'],
+    ['pendingFriendRequests','Lời mời kết bạn chờ xử lý'],['pendingInvitations','Lời mời sự kiện chờ xử lý'],
+    ['activities','Bản ghi hoạt động'],['exchanges','Bản ghi giao tiếp']
+  ];
+  const account=summary?.testAccount;
+  return `<section class="admin-page" aria-labelledby="admin-heading">
+    <header class="admin-heading"><h1 id="admin-heading">Quản trị</h1><button type="button" class="btn secondary" data-action="refresh-admin"${state.adminLoading?' disabled':''}>${state.adminLoading?'Đang tải…':'Tải lại số liệu'}</button></header>
+    ${state.adminError?`<p class="admin-status" role="alert">${esc(state.adminError)}</p>`:''}
+    ${summary?`<dl class="admin-metrics" aria-label="Số liệu hệ thống">${metrics.map(([key,label])=>`<div><dt>${label}</dt><dd>${count.format(summary[key])}</dd></div>`).join('')}</dl>
+    <section class="admin-card" aria-labelledby="demo-account-heading">
+      <h2 id="demo-account-heading">Tài khoản thử</h2>
+      ${account?`<dl class="admin-account"><div><dt>Email</dt><dd>${esc(account.email)}</dd></div><div><dt>Tên</dt><dd>${esc(account.name)}</dd></div><div><dt>Phiên còn hiệu lực</dt><dd>${count.format(account.activeSessions)}</dd></div></dl>
+      <button type="button" class="btn secondary" data-action="reset-test-profile">Khôi phục dữ liệu mẫu</button>`:'<p>Chưa có tài khoản thử test@gmail.com.</p>'}
+    </section>`:state.adminLoading?'<p class="admin-status" role="status">Đang tải số liệu hệ thống…</p>':''}
+  </section>`;
+}
+async function loadAdmin() {
+  if(!state.user?.isAdmin||state.adminLoading)return;
   const token=state.token;
-  const [events,friends,users,friendRequests,joinRequests,activity,inbox] = await Promise.all(['events','friends','users','friend-requests','join-requests','activity','inbox'].map(action=>api(action)));
-  if(token!==state.token||!state.user)return;
-  Object.assign(state,{events,friends,users,friendRequests,joinRequests,activity,invitations:inbox.invitations});
+  state.adminLoading=true;
+  state.adminError='';
   render();
+  try {
+    const data=await api('admin-summary');
+    if(token===state.token)state.adminSummary=data;
+  } catch(error) {
+    if(token===state.token)state.adminError=error.message;
+  } finally {
+    if(token===state.token) {
+      state.adminLoading=false;
+      render();
+    }
+  }
+}
+async function refresh(...actions) {
+  const token=state.token;
+  const revision=activityRevision;
+  await Promise.all(actions.map(async action=>{
+    const read=Symbol();
+    memberReads.set(action,read);
+    try {
+      const data=await api(action);
+      if(token!==state.token||!state.user||memberReads.get(action)!==read)return;
+      state[memberResources[action]]=action==='inbox'?data.invitations:data;
+      if(action==='activity')loadedActivityRevision=revision;
+    } finally {
+      if(memberReads.get(action)===read)memberReads.delete(action);
+    }
+  }));
+  if(token===state.token&&state.user)render();
+}
+function activityIsVisible() {
+  return state.page==='home'||state.page==='activity';
+}
+async function syncMutation(message, ...actions) {
+  ++activityRevision;
+  if(activityIsVisible())actions.push('activity');
+  try {
+    if(actions.length)await refresh(...actions);
+    else render();
+    toast(message);
+  } catch(error) {
+    if(state.user) {
+      render();
+      toast(`${message} Chưa tải lại được dữ liệu.`,true);
+    }
+  }
+}
+function applyJoinDecision(requestId, response) {
+  if(!response?.eventId||!Array.isArray(response.attendees))return false;
+  if(!state.events.some(event=>event.id===response.eventId)) {
+    state.joinRequests=state.joinRequests.filter(request=>request.id!==requestId);
+    return false;
+  }
+  memberReads.delete('events');
+  memberReads.delete('join-requests');
+  const event=state.events.find(item=>item.id===response.eventId);
+  // Joining adds attendees. Keep earlier confirmed approvals if responses arrive out of order.
+  const attendees=[...new Set([...(event.attendees||[]),...response.attendees])];
+  const updated={...event,attendees,attendeeCount:attendees.length};
+  state.events=state.events.map(item=>item.id===updated.id?updated:item);
+  state.joinRequests=state.joinRequests.filter(request=>request.id!==requestId)
+    .map(request=>request.eventId===updated.id?{...request,event:updated}:request);
+  return true;
 }
 function closeModal() {
   const wasAuth = state.authOpen;
@@ -430,11 +522,16 @@ async function browseEvents(updateURL = true) {
 function navigate(page, updateURL = true) {
   if(page==='events'&&!state.user)return browseEvents(updateURL);
   state.page=page;state.query='';if(updateURL)routeURL(page);render();window.scrollTo({top:0,behavior:'instant'});
+  if(page==='admin')return loadAdmin();
+  if(state.user&&activityIsVisible()&&loadedActivityRevision!==activityRevision&&!memberReads.has('activity'))
+    return refresh('activity').catch(error=>{if(state.user)toast(error.message,true);});
 }
 function requireAccount(intent) { state.authIntent=intent;authModal('login'); }
 function resetMemberState() {
   ++publicLoadId;
+  memberReads.clear();++activityRevision;loadedActivityRevision=-1;
   Object.assign(state,{token:'',user:null,authOpen:false,authIntent:null,events:[],friends:[],users:[],invitations:[],friendRequests:[],joinRequests:[],activity:[],activityPage:1,activityFilter:'all',friendTab:'friends',friendPage:1,query:'',eventSelection:eventFilters.emptySelection(),eventFilterDraft:null,eventFilterGroup:'categories',eventsLoading:false,eventsError:''});
+  state.adminSummary=null;state.adminLoading=false;state.adminError='';
   localStorage.removeItem('evently-token');
 }
 async function routeFromLocation() {
@@ -497,6 +594,21 @@ document.addEventListener('click', async event => {
     else if (action==='invite-friend') inviteModal(id);
     else if (action==='account') accountModal();
     else if (action==='edit-profile') editProfile();
+    else if (action==='refresh-admin') await loadAdmin();
+    else if (action==='reset-test-profile'&&state.user?.isAdmin&&state.adminSummary?.testAccount) {
+      modal('Khôi phục dữ liệu mẫu?', 'Sự kiện, bạn bè, lời mời và yêu cầu tham gia của test@gmail.com sẽ trở về bộ mẫu. Các thay đổi dùng để thử sẽ bị xóa và tài khoản sẽ được đăng xuất khỏi mọi phiên.',
+        '<div class="form-actions"><button type="button" class="btn secondary" data-action="close-modal">Hủy</button><button type="button" class="btn" data-action="confirm-reset-test-profile">Khôi phục</button></div>');
+    }
+    else if (action==='confirm-reset-test-profile'&&state.user?.isAdmin) {
+      const token=state.token;
+      button.disabled=true;
+      const data=await api('admin-reset-test');
+      if(token!==state.token)return;
+      state.adminSummary=data;
+      ++activityRevision;
+      closeModal();render();
+      toast(`Đã khôi phục dữ liệu mẫu và thu hồi ${data.revokedSessions} phiên.`);
+    }
     else if (action==='logout') {
       const token=state.token;
       button.disabled=true;
@@ -509,23 +621,28 @@ document.addEventListener('click', async event => {
     else if (action==='unfriend') { const person=state.friends.find(u=>u.id===id);modal('Hủy kết nối bạn bè?',`Bạn và ${person?.name||'người bạn này'} sẽ không còn trong danh sách bạn bè của nhau.`,`<div class="form-actions"><button class="btn secondary" data-action="close-modal">Giữ kết nối</button><button class="btn" data-action="unfriend-confirm" data-id="${id}">Hủy kết bạn</button></div>`); }
     else {
       const requests={
-        'join':['join-request',{eventId:id},'Đã gửi yêu cầu tham gia.'],
-        'friend-add':['friend-request',{userId:id},'Đã gửi lời mời kết bạn.'],
-        'friend-accept':['friend-respond',{requestId:id,accept:true},'Hai bạn đã kết nối.'],
-        'friend-reject':['friend-respond',{requestId:id,accept:false},'Đã từ chối lời mời.'],
-        'invite-accept':['invitation-respond',{invitationId:id,accept:true},'Bạn đã tham gia cuộc hẹn.'],
-        'invite-reject':['invitation-respond',{invitationId:id,accept:false},'Đã từ chối lời mời tham gia.'],
-        'join-accept':['join-respond',{requestId:id,accept:true},'Đã duyệt yêu cầu tham gia.'],
-        'join-reject':['join-respond',{requestId:id,accept:false},'Đã từ chối yêu cầu tham gia.'],
-        'unfriend-confirm':['friend-remove',{userId:id},'Đã cập nhật danh sách bạn bè.'],
-        'delete-confirm':['event-delete',{id},'Đã xóa cuộc hẹn.'],
-        'send-invite':['invite',{eventId:button.dataset.event,userId:id},'Đã gửi lời mời tham gia.']
+        'join':['join-request',{eventId:id},'Đã gửi yêu cầu tham gia.',['events']],
+        'friend-add':['friend-request',{userId:id},'Đã gửi lời mời kết bạn.',['users']],
+        'friend-accept':['friend-respond',{requestId:id,accept:true},'Hai bạn đã kết nối.',['friends','users','friend-requests']],
+        'friend-reject':['friend-respond',{requestId:id,accept:false},'Đã từ chối lời mời.',['users','friend-requests']],
+        'invite-accept':['invitation-respond',{invitationId:id,accept:true},'Bạn đã tham gia cuộc hẹn.',['events','inbox']],
+        'invite-reject':['invitation-respond',{invitationId:id,accept:false},'Đã từ chối lời mời tham gia.',['events','inbox']],
+        'join-accept':['join-respond',{requestId:id,accept:true},'Đã duyệt yêu cầu tham gia.',['events','join-requests']],
+        'join-reject':['join-respond',{requestId:id,accept:false},'Đã từ chối yêu cầu tham gia.',['events','join-requests']],
+        'unfriend-confirm':['friend-remove',{userId:id},'Đã cập nhật danh sách bạn bè.',['friends','users']],
+        'delete-confirm':['event-delete',{id},'Đã xóa cuộc hẹn.',['events','join-requests','inbox']],
+        'send-invite':['invite',{eventId:button.dataset.event,userId:id},'Đã gửi lời mời tham gia.',[]]
       };
       if (!requests[action]) return;
       button.disabled=true;
-      const [method,payload,message]=requests[action]; await api(method,payload);
-      if(action==='send-invite') { button.textContent='Đã gửi lời mời'; button.setAttribute('aria-label','Đã gửi lời mời');toast(message);return; }
-      closeModal(); await refresh(); toast(message);
+      const token=state.token;
+      const [method,payload,message,reads]=requests[action];
+      const response=await api(method,payload);
+      if(token!==state.token||!state.user)return;
+      if(action==='send-invite') { ++activityRevision;button.textContent='Đã gửi lời mời';button.setAttribute('aria-label','Đã gửi lời mời');toast(message);return; }
+      closeModal();
+      const applied=method==='join-respond'&&applyJoinDecision(id,response);
+      await syncMutation(message,...(applied?[]:reads));
     }
   } catch (error) { toast(error.message,true); if(button.isConnected)button.disabled=false; }
 });
@@ -536,19 +653,31 @@ document.addEventListener('submit', async event => {
   try {
     const data=Object.fromEntries(new FormData(form));
     if(form.id==='profile-form') {
-      state.user=await api('profile-update',data);closeModal();await refresh();toast('Đã lưu hồ sơ.');
+      const token=state.token;
+      const user=await api('profile-update',data);
+      if(token!==state.token||!state.user)return;
+      state.user={...state.user,...user};
+      state.events=state.events.map(event=>event.owner===user.id?{...event,ownerName:user.name}:event);
+      closeModal();render();toast('Đã lưu hồ sơ.');
     } else if(form.id==='auth-form') {
       submit.textContent=state.authMode==='login'?'Đang đăng nhập…':'Đang tạo tài khoản…';
       const result=await api(state.authMode==='login'?'login':'register',data);
       if (!form.isConnected) return;
       const intent=state.authIntent;
       ++publicLoadId;
-      state.token=result.token;state.user=await api('me');state.eventsLoading=false;state.eventsError='';state.page=intent||state.page==='events'?'events':'home';localStorage.setItem('evently-token',state.token);closeModal();routeURL(state.page);await refresh();
+      state.token=result.token;state.user=await api('me');state.eventsLoading=false;state.eventsError='';
+      state.page=state.user.isAdmin&&!intent?'admin':intent||state.page==='events'?'events':'home';
+      localStorage.setItem('evently-token',state.token);closeModal();routeURL(state.page);await refresh(...Object.keys(memberResources));
+      if(state.page==='admin')await loadAdmin();
       if(intent?.action==='join'){const selected=state.events.find(e=>e.id===intent.eventId);if(selected)detailModal(selected);else toast('Cuộc hẹn này không còn có sẵn.',true);}
       else if(intent?.action==='create')createModal();
       else window.scrollTo(0,0);
     } else {
-      await api(form.dataset.id?'event-update':'event-create',{...data,id:form.dataset.id,startsAt:new Date(data.startsAt).toISOString()});closeModal();await refresh();toast(form.dataset.id?'Đã cập nhật cuộc hẹn.':'Cuộc hẹn đã được tạo.');
+      const token=state.token, editing=Boolean(form.dataset.id);
+      await api(editing?'event-update':'event-create',{...data,id:form.dataset.id,startsAt:new Date(data.startsAt).toISOString()});
+      if(token!==state.token||!state.user)return;
+      closeModal();
+      await syncMutation(editing?'Đã cập nhật cuộc hẹn.':'Cuộc hẹn đã được tạo.',...editing?['events','join-requests']:['events']);
     }
   } catch(error) { if (form.isConnected) { errorBox.textContent=error.message;errorBox.hidden=false;if(form.id==='auth-form')errorBox.focus(); } }
   finally { if(submit.isConnected){submit.disabled=false;submit.innerHTML=oldLabel;} }
@@ -588,7 +717,7 @@ document.addEventListener('keydown', event => {
 });
 async function init() {
   if(!state.token){if(state.page==='events')await browseEvents(false);else render();return;}
-  try{state.user=await api('me');await refresh();}
+  try{state.user=await api('me');await refresh(...Object.keys(memberResources));if(state.page==='admin')await loadAdmin();}
   catch(error){
     if(error.status===401)resetMemberState();
     else state.user=null;

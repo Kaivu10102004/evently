@@ -2201,3 +2201,21 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .activity-history p { margin:0 0 5px; color:var(--ui-ink); font-size:14px; }
 .activity-history time { color:var(--ui-muted); font-size:12px; }
 @media(max-width:650px) { .activity-history-controls { flex-wrap:wrap; } .activity-history { padding:0 16px; } }
+
+/* Management uses the same surfaces and typography as the member workspace. */
+.admin-page { max-width:1050px; margin:auto; }
+.admin-heading { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:24px; }
+.admin-heading h1 { margin:0; font-size:clamp(26px, 4vw, 36px); line-height:1.15; letter-spacing:-.04em; }
+.admin-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:0 0 24px; }
+.admin-metrics>div,.admin-card { padding:18px; border:1px solid var(--ui-line); border-radius:14px; background:var(--ui-paper); }
+.admin-metrics>div { display:flex; flex-direction:column-reverse; justify-content:center; gap:4px; min-height:94px; }
+.admin-metrics dt,.admin-account dt,.admin-status { color:var(--ui-muted); }
+.admin-metrics dd { margin:0; font-size:28px; font-weight:650; line-height:1.15; font-variant-numeric:tabular-nums; }
+.admin-card h2 { margin:0; font-size:20px; }
+.admin-account { display:flex; flex-wrap:wrap; gap:16px 32px; margin:16px 0; }
+.admin-account dd { margin:4px 0 0; font-weight:550; overflow-wrap:anywhere; }
+@media(max-width:650px) {
+  .admin-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .admin-heading { align-items:flex-start; }
+  .mobile-app-nav:has([data-page="admin"]) .app-nav-link { flex:1; min-width:0; padding-inline:2px; }
+}

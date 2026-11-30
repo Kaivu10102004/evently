@@ -1,5 +1,6 @@
 #include "jsonl.h"
 #include "accounts.h"
+#include "admin.h"
 #include "events.h"
 #include "requests.h"
 #include "social.h"
@@ -87,7 +88,8 @@ static const char *safe_action(struct json_object *action)
         "echo", "register", "login", "me", "logout", "profile-update",
         "public-events", "events", "event-create", "event-update", "event-delete",
         "users", "friends", "friend-requests", "friend-request", "friend-respond", "friend-remove",
-        "invite", "invitation-respond", "inbox", "join-request", "join-requests", "join-respond", "activity"
+        "invite", "invitation-respond", "inbox", "join-request", "join-requests", "join-respond", "activity",
+        "admin-summary", "admin-reset-test"
     };
     if (json_object_is_type(action, json_type_string)) {
         const char *text = json_object_get_string(action);
@@ -104,7 +106,8 @@ static struct action_result dispatch(sqlite3 *db, const char *action,
 {
     bool join_action = is_join_action(action);
     bool social_action = is_social_action(action);
-    if (!join_action && !social_action && !is_event_action(action))
+    bool admin_action = is_admin_action(action);
+    if (!join_action && !social_action && !admin_action && !is_event_action(action))
         return accounts_execute(db, action, payload, token, actor);
     if (strcmp(action, "public-events") == 0)
         return events_execute(db, action, payload, NULL);
@@ -114,7 +117,11 @@ static struct action_result dispatch(sqlite3 *db, const char *action,
         return viewer;
     const char *id = string_field(viewer.data, "id");
     struct action_result response;
-    if (social_action)
+    if (admin_action) {
+        response = json_object_get_boolean(json_object_object_get(viewer.data, "isAdmin"))
+            ? admin_execute(db, action, id)
+            : (struct action_result){.status = 403, .error = "Bạn không có quyền quản trị."};
+    } else if (social_action)
         response = social_execute(db, action, payload, id);
     else if (join_action)
         response = requests_execute(db, action, payload, id);

@@ -125,6 +125,46 @@ static void verify_member_flows(sqlite3 *db, const char *owner_token)
     json_object_put(account);
 }
 
+static void verify_admin_flows(sqlite3 *db, const char *admin_token)
+{
+    expect(db, "{\"action\":\"admin-summary\"}", NULL, 401);
+    expect(db, "{\"action\":\"admin-summary\"}", admin_token, 403);
+    CHECK(execute_sql(db, "INSERT INTO admin_accounts(user_id) SELECT id FROM users WHERE email='linh@example.test'"));
+    expect(db, "{\"action\":\"admin-summary\"}", admin_token, 200);
+    expect(db, "{\"action\":\"admin-reset-test\"}", admin_token, 404);
+
+    struct json_object *target = call(db, "{\"action\":\"register\",\"payload\":{"
+        "\"name\":\"Before reset\",\"email\":\"test@gmail.com\",\"password\":\"fixture-pass\"}}", NULL, 200);
+    const char *token = string_field(json_object_object_get(target, "data"), "token");
+    CHECK(token);
+    expect(db, "{\"action\":\"admin-reset-test\"}", token, 403);
+    expect(db, "{\"action\":\"profile-update\",\"payload\":{\"name\":\"Before reset\",\"bio\":\"Test bio\"}}", token, 200);
+    expect(db, "{\"action\":\"event-create\",\"payload\":{"
+               "\"title\":\"Keep on rollback\",\"location\":\"Hà Nội\",\"startsAt\":\"2099-01-01T08:00:00Z\"}}",
+           token, 200);
+
+    CHECK(execute_sql(db, "BEGIN"));
+    expect(db, "{\"action\":\"admin-reset-test\"}", admin_token, 500);
+    CHECK(execute_sql(db, "ROLLBACK"));
+    CHECK(execute_sql(db, "CREATE TRIGGER deny_admin_audit BEFORE INSERT ON activity_logs"
+                          " WHEN new.action='admin.reset-test' BEGIN SELECT RAISE(ABORT,'test'); END"));
+    expect(db, "{\"action\":\"admin-reset-test\"}", admin_token, 500);
+    CHECK(scalar(db, "SELECT count(*) FROM users WHERE email='test@gmail.com' AND bio='Test bio'") == 1);
+    CHECK(scalar(db, "SELECT count(*) FROM events WHERE title='Keep on rollback'") == 1);
+    expect(db, "{\"action\":\"me\"}", token, 200);
+    CHECK(execute_sql(db, "DROP TRIGGER deny_admin_audit"));
+
+    struct json_object *reset = call(db, "{\"action\":\"admin-reset-test\"}", admin_token, 200);
+    struct json_object *data = json_object_object_get(reset, "data");
+    struct json_object *account = json_object_object_get(data, "testAccount");
+    CHECK(strcmp(string_field(account, "name"), "Minh An Kiểm Thử") == 0);
+    CHECK(strcmp(string_field(account, "bio"), "") == 0);
+    CHECK(json_object_get_int(json_object_object_get(data, "revokedSessions")) == 1);
+    expect(db, "{\"action\":\"me\"}", token, 401);
+    json_object_put(reset);
+    json_object_put(target);
+}
+
 int main(void)
 {
     char filename[] = "/tmp/evently-services.XXXXXX";
@@ -202,6 +242,7 @@ int main(void)
     expect(db, "{\"action\":\"invitation-respond\",\"payload\":{\"invitationId\":\"x\",\"accept\":true}}", token, 400);
     CHECK(execute_sql(db, "ROLLBACK"));
     verify_member_flows(db, token);
+    verify_admin_flows(db, token);
 
     CHECK(execute_sql(db,
         "WITH RECURSIVE counter(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM counter WHERE n<32)"

@@ -66,6 +66,8 @@ test('public discovery keeps participation and private data behind authenticatio
     assert.equal(pending.data[0].status,'pending');
     const accepted=await call('join-respond',{requestId:pending.data[0].id,accept:true},host.data.token);
     assert.equal(accepted.status,200);
+    assert.equal(accepted.data.eventId,'public-event');
+    assert.deepEqual(accepted.data.attendees.sort(),['host','visitor']);
     const publicView=await call('public-events');
     assert.equal(publicView.data[0].attendeeCount,2);
     assert.equal(publicView.data[0].attendees,undefined);

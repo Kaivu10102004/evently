@@ -10,7 +10,7 @@ function client(hash='') {
  const location={hash,pathname:'/',search:''};
  const document={querySelector:node,addEventListener:(key,fn)=>handlers[key]=fn,activeElement:node('focus'),documentElement:{clientWidth:1280},body:{style:{paddingRight:''},classList:{add(){},remove(){},toggle(){}}}};
  const context=vm.createContext({document,location,history:{pushState(_,__,url){location.hash=url.includes('#')?'#'+url.split('#')[1]:'';}},window:{innerWidth:1280,EventlyFilters:filters,addEventListener(){},scrollTo(){}},localStorage:{getItem:k=>storage.get(k)||'',setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},requestAnimationFrame(){},getComputedStyle:()=>({paddingRight:'0'}),setTimeout:()=>0,clearTimeout(){},fetch:async(_,request)=>{const input=JSON.parse(request.body);calls.push(input);return {status:200,json:async()=>({ok:true,data:input.action==='inbox'?{invitations:[]}:[]})};}});
- vm.runInContext(fs.readFileSync('public/app.js','utf8').replace(/\ninit\(\);\s*$/,'')+'\nglobalThis.ui={state,detailModal,createModal,inviteModal,activityPage,routeURL,api};',context);
+ vm.runInContext(fs.readFileSync('public/app.js','utf8').replace(/\ninit\(\);\s*$/,'')+'\nglobalThis.ui={state,detailModal,createModal,inviteModal,activityPage,routeURL,api,navigate};',context);
  const ui=context.ui;ui.state.user={id:'me',name:'Minh',email:'me@example.test'};ui.state.token='session';
  return {...ui,context,modal,app,calls,location,storage,click:(action,extra={})=>handlers.click({target:{closest:()=>({dataset:{action,...extra},setAttribute(){}})}})};
 }
@@ -65,4 +65,52 @@ test('logout retains the current session when the server cannot confirm revocati
  await c.click('logout');
  assert.equal(c.storage.get('evently-token'),'session');
  assert.equal(c.state.user.id,'me');
+});
+test('approving a join request applies the returned attendance and defers the activity read',async()=>{
+ const c=client('#inbox');
+ const event={id:'event',owner:'me',title:'Hẹn gặp',attendees:['me'],attendeeCount:1};
+ c.state.events=[event];
+ c.state.joinRequests=[{id:'request-a',eventId:'event',event}, {id:'request-b',eventId:'event',event}];
+ c.context.fetch=async(_,options)=>{
+   const request=JSON.parse(options.body);c.calls.push(request);
+   const data=request.action==='join-respond'?{ok:true,eventId:'event',attendees:['me','visitor']}: [];
+   return {status:200,json:async()=>({ok:true,data})};
+ };
+ await c.click('join-accept',{id:'request-a'});
+ assert.deepEqual(c.calls.map(x=>x.action),['join-respond']);
+ assert.equal(c.state.events[0].attendeeCount,2);
+ assert.equal(c.state.joinRequests.length,1);
+ assert.equal(c.state.joinRequests[0].event.attendeeCount,2);
+ await c.navigate('activity');
+ await c.navigate('home');
+ assert.deepEqual(c.calls.map(x=>x.action),['join-respond','activity']);
+});
+test('compatibility and friendship actions refresh only affected collections',async()=>{
+ const inbox=client('#inbox');
+ await inbox.click('join-reject',{id:'request'});
+ assert.deepEqual(inbox.calls.map(x=>x.action),['join-respond','events','join-requests']);
+ const friends=client('#friends');
+ await friends.click('friend-add',{id:'visitor'});
+ assert.deepEqual(friends.calls.map(x=>x.action),['friend-request','users']);
+});
+test('admin navigation and reset are available only for the admin session',async()=>{
+ const c=client();
+ await c.navigate('admin');
+ assert.match(c.app.innerHTML,/Bạn cần đăng nhập bằng tài khoản quản trị/);
+ assert.deepEqual(c.calls,[]);
+ c.state.user.isAdmin=true;
+ c.context.fetch=async(_,options)=>{
+   const request=JSON.parse(options.body);c.calls.push(request);
+   return {status:200,json:async()=>({ok:true,data:{
+     users:12,activeSessions:3,publicEvents:8,privateEvents:4,pendingJoinRequests:2,pendingFriendRequests:2,
+     pendingInvitations:1,activities:75,exchanges:40,revokedSessions:2,
+     testAccount:{email:'test@gmail.com',name:'Minh An Kiểm Thử',activeSessions:0},
+   }})};
+ };
+ await c.navigate('admin');
+ assert.match(c.app.innerHTML,/test@gmail.com/);
+ await c.click('reset-test-profile');
+ assert.match(c.modal.innerHTML,/confirm-reset-test-profile/);
+ await c.click('confirm-reset-test-profile');
+ assert.deepEqual(c.calls.map(x=>x.action),['admin-summary','admin-reset-test']);
 });

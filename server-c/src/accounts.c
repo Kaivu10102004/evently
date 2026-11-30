@@ -290,7 +290,8 @@ struct action_result accounts_execute(sqlite3 *db, const char *action,
         return failure(storage_error);
     sqlite3_stmt *query = NULL;
     if (sqlite3_prepare_v2(db,
-        "SELECT u.id, u.name, u.email, u.bio FROM sessions s JOIN users u ON u.id=s.user_id"
+        "SELECT u.id,u.name,u.email,u.bio,EXISTS(SELECT 1 FROM admin_accounts a WHERE a.user_id=u.id)"
+        " FROM sessions s JOIN users u ON u.id=s.user_id"
         " WHERE s.token_digest=?1 AND s.expires_at>?2", -1, &query, NULL) != SQLITE_OK
         || sqlite3_bind_blob(query, 1, digest, sizeof(digest), SQLITE_TRANSIENT) != SQLITE_OK
         || sqlite3_bind_int64(query, 2, now_ms()) != SQLITE_OK) {
@@ -301,6 +302,11 @@ struct action_result accounts_execute(sqlite3 *db, const char *action,
     struct json_object *user = status == SQLITE_ROW
         ? user_object(column_text(query, 0), column_text(query, 1),
                       column_text(query, 2), column_text(query, 3)) : NULL;
+    if (user && sqlite3_column_int(query, 4)
+        && !add_field(user, "isAdmin", json_object_new_boolean(true))) {
+        json_object_put(user);
+        user = NULL;
+    }
     sqlite3_finalize(query);
     if (!user)
         return failure(status == SQLITE_DONE ? need_session : storage_error);

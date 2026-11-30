@@ -36,7 +36,7 @@ if(EVENTLY_SANITIZE)
 endif()
 
 add_library(evently_jsonl STATIC
-    src/jsonl.c src/accounts.c src/events.c src/requests.c src/social.c src/database.c src/support.c)
+    src/jsonl.c src/accounts.c src/admin.c src/events.c src/requests.c src/social.c src/database.c src/support.c)
 target_link_libraries(evently_jsonl PUBLIC json-c::json-c SQLite::SQLite3 OpenSSL::Crypto)
 
 add_executable(evently-server src/main.c src/workers.c src/http.c src/web_trace.c src/exchanges.c)

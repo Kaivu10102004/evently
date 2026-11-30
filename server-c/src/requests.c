@@ -15,14 +15,12 @@ static struct action_result result(struct json_object *data, const char *error)
 }
 
 static struct action_result finish(sqlite3 *db, const char *user, const char *action,
-                                   const char *key, const char *value, const char *error)
+                                   const char *key, const char *value, const char *error,
+                                   struct json_object *data)
 {
-    if (!error && audit_detail(db, user, action, key, value)) {
-        struct json_object *data = ok_object();
-        if (data && execute_sql(db, "COMMIT"))
-            return result(data, request_error);
-        json_object_put(data);
-    }
+    if (data && audit_detail(db, user, action, key, value) && execute_sql(db, "COMMIT"))
+        return result(data, request_error);
+    json_object_put(data);
     execute_sql(db, "ROLLBACK");
     return result(NULL, error ? error : request_error);
 }
@@ -48,7 +46,7 @@ static struct action_result send_request(sqlite3 *db, const char *user, struct j
     if (joined || status != SQLITE_ROW) {
         const char *error = joined ? "Bạn đã tham gia sự kiện."
             : status == SQLITE_DONE ? unavailable : request_error;
-        return finish(db, user, NULL, NULL, NULL, error);
+        return finish(db, user, NULL, NULL, NULL, error, NULL);
     }
 
     query = NULL;
@@ -61,7 +59,8 @@ static struct action_result send_request(sqlite3 *db, const char *user, struct j
     sqlite3_finalize(query);
     const char *error = saved ? NULL : code == SQLITE_CONSTRAINT_UNIQUE
         ? "Yêu cầu đang chờ duyệt." : request_error;
-    return finish(db, user, "event.join.request", "eventId", event_id, error);
+    return finish(db, user, "event.join.request", "eventId", event_id, error,
+                  saved ? ok_object() : NULL);
 }
 
 static struct json_object *request_row(sqlite3 *db, sqlite3_stmt *row, const char *owner)
@@ -134,6 +133,26 @@ static bool enroll(sqlite3 *db, const char *request_id)
     return saved;
 }
 
+static struct json_object *response_attendance(sqlite3 *db, const char *request_id)
+{
+    sqlite3_stmt *query = NULL;
+    struct json_object *data = NULL;
+    if (sqlite3_prepare_v2(db,
+        "SELECT r.event_id,(SELECT json_group_array(a.user_id) FROM event_attendees a"
+        " WHERE a.event_id=r.event_id) FROM join_requests r WHERE r.id=?1",
+        -1, &query, NULL) == SQLITE_OK && bind_text(query, 1, request_id)
+        && sqlite3_step(query) == SQLITE_ROW) {
+        data = ok_object();
+        if (data && (!add_field(data, "eventId", json_object_new_string(column_text(query, 0)))
+            || !add_field(data, "attendees", json_tokener_parse(column_text(query, 1))))) {
+            json_object_put(data);
+            data = NULL;
+        }
+    }
+    sqlite3_finalize(query);
+    return data;
+}
+
 static struct action_result respond(sqlite3 *db, const char *owner, struct json_object *payload)
 {
     const char *request_id = string_field(payload, "requestId");
@@ -160,7 +179,8 @@ static struct action_result respond(sqlite3 *db, const char *owner, struct json_
         error = request_error;
     else if (!changed)
         error = no_pending;
-    return finish(db, owner, "event.join.respond", "requestId", request_id, error);
+    struct json_object *data = error ? NULL : response_attendance(db, request_id);
+    return finish(db, owner, "event.join.respond", "requestId", request_id, error, data);
 }
 
 bool is_join_action(const char *action)

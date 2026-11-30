@@ -196,7 +196,7 @@ Các trường hợp dưới đây được tái hiện với tài khoản và s
 | M3 — Sự kiện và bạn bè | CRUD, danh sách công khai/thành viên, sáu action kết bạn, kiểm thử gửi yêu cầu ngược chiều | Nguồn dữ liệu ảnh bìa cho bản C |
 | M4 — Tham gia, lời mời và nhật ký | Có yêu cầu tham gia, mời trực tiếp, hộp thư, `activity`, chi tiết nhật ký và kiểm thử TCP với ba tài khoản | Đối chiếu đầy đủ response và hành vi của toàn bộ action qua HTTP |
 | M5 — HTTP và web | Server C phục vụ `public/`, `POST /api`, HEAD và Range. Đã thử tạo/sửa sự kiện và duyệt tham gia qua hai giao thức trên cùng SQLite. | Kiểm thử toàn bộ hành trình trong trình duyệt thật |
-| M6 — Độ bền và tải | ASan/UBSan qua kiểm thử. Line coverage toàn CTest 90,71%, unit nghiệp vụ/JSON/SQLite 92,54%. Đã chạy tải đọc hỗn hợp với 100 client trong 60 giây khi tắt ghi nhật ký giao tiếp. | Fuzz, tải ghi và truyền video, đo trên Linux, kiểm thử timeout và hoàn tất công việc đang chờ khi shutdown |
+| M6 — Độ bền và tải | ASan/UBSan qua kiểm thử. Line coverage toàn CTest 90,78%, unit nghiệp vụ/JSON/SQLite 92,47%. Đã chạy tải đọc hỗn hợp với 100 client trong 60 giây khi tắt ghi nhật ký giao tiếp. | Fuzz, tải ghi và truyền video, đo trên Linux, kiểm thử timeout và hoàn tất công việc đang chờ khi shutdown |
 | M7 — Chuyển mặc định | Node mặc định, bản C chạy thử riêng. Đã đối chiếu 17 hạng mục trong rubric được cung cấp. | Chạy CI Linux/macOS, thử import và quy trình quay về Node |
 
 Không chuyển mặc định trước M6. Trong phát triển dùng HTTP 3001, TCP 4001 và DB tạm; Node tiếp tục ở 3000/4000. Không để hai server cùng ghi một nguồn dữ liệu.

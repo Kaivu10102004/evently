@@ -479,7 +479,10 @@ def check_shared_web(tcp_port, web_port):
     assert call(tcp_port, "join-request", {"eventId": event["id"]}, visitor)["ok"]
     [pending] = api("join-requests", token=token)[1]["data"]
     assert pending["eventId"] == event["id"]
-    assert api("join-respond", {"requestId": pending["id"], "accept": True}, token)[0] == 200
+    status, decided = api("join-respond", {"requestId": pending["id"], "accept": True}, token)
+    assert status == 200 and decided["data"]["eventId"] == event["id"]
+    assert set(decided["data"]["attendees"]) == {registered["data"]["user"]["id"],
+                                               call(tcp_port, "me", token=visitor)["data"]["id"]}
     joined = next(item for item in call(tcp_port, "events", token=visitor)["data"]
                   if item["id"] == event["id"])
     assert joined["joined"] and joined["request"] == "accepted"
@@ -496,6 +499,92 @@ def check_shared_web(tcp_port, web_port):
         response.begin()
         assert response.status == 200 and json.loads(response.read())["ok"]
     return event["id"]
+
+
+def check_admin(tcp_port, web_port, database):
+    def api(action, payload=None, token=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        status, _, raw = web_call(web_port, "POST", "/api", json.dumps({
+            "action": action, "payload": payload or {},
+        }), headers)
+        return status, json.loads(raw)
+
+    admin = call(tcp_port, "register", {
+        "name": "Test Admin", "email": "admin@example.test", "password": "disposable-password",
+    })["data"]
+    token = admin["token"]
+    assert api("admin-summary")[0] == 401
+    assert api("admin-summary", token=token)[0] == 403
+    assert api("admin-reset-test", token=token)[0] == 403
+    with sqlite3.connect(database) as db:
+        db.execute("INSERT INTO admin_accounts(user_id) VALUES(?)", (admin["user"]["id"],))
+
+    assert call(tcp_port, "me", token=token)["data"]["isAdmin"] is True
+    status, summary = api("admin-summary", token=token)
+    assert status == 200 and summary["data"]["users"] > 0 and "testAccount" not in summary["data"]
+    assert api("admin-reset-test", token=token)[0] == 404
+    payload = {"name": "Before reset", "email": "test@gmail.com", "password": "disposable-test-account"}
+    target = call(tcp_port, "register", payload)["data"]
+    target_token = target["token"]
+    peers = {
+        name: call(tcp_port, "register", {
+            "name": name, "email": f"{name}@demo.evently.test", "password": "disposable-test-account",
+        })["data"]
+        for name in ("linh", "an", "mai", "vy", "ha", "tung")
+    }
+    assert api("admin-reset-test", token=target_token)[0] == 403
+    event = call(tcp_port, "event-create", {
+        "title": "Created during testing", "location": "Hà Nội", "startsAt": "2099-01-01T08:00:00Z",
+    }, target_token)["data"]
+    unrelated = call(tcp_port, "event-create", {
+        "title": "An independent event", "location": "Hà Nội", "startsAt": "2099-01-01T08:00:00Z",
+    }, peers["an"]["token"])["data"]
+    assert call(tcp_port, "profile-update", {"name": "Changed", "bio": "before reset"}, target_token)["ok"]
+    status, result = api("admin-reset-test", {"userId": admin["user"]["id"]}, token)
+    assert status == 200 and result["data"]["revokedSessions"] == 1
+    assert result["data"]["testAccount"] == {
+        "email": "test@gmail.com", "name": "Minh An Kiểm Thử", "bio": "", "activeSessions": 0,
+    }
+    assert api("me", token=target_token)[0] == 401
+    fresh = call(tcp_port, "login", payload)["data"]
+    user_id = fresh["user"]["id"]
+    assert user_id == target["user"]["id"]
+    token_for_test = fresh["token"]
+
+    def check_fixture():
+        events = call(tcp_port, "events", token=token_for_test)["data"]
+        owned = {item["title"]: item["id"] for item in events if item["owner"] == user_id}
+        assert set(owned) == {
+            "Rubric · Duyệt yêu cầu tham gia", "Rubric · Bữa tối riêng", "Rubric · Sự kiện để sửa hoặc xóa",
+        }
+        assert event["id"] not in {item["id"] for item in events}
+        assert unrelated["id"] in {item["id"] for item in events}
+        friends = call(tcp_port, "friends", token=token_for_test)["data"]
+        assert {item["id"] for item in friends} == {peers[name]["user"]["id"] for name in ("linh", "an", "mai")}
+        incoming = call(tcp_port, "friend-requests", token=token_for_test)["data"]
+        assert len(incoming) == 2
+        assert len(call(tcp_port, "friend-requests", token=peers["tung"]["token"])["data"]) == 1
+        pending = call(tcp_port, "join-requests", token=token_for_test)["data"]
+        assert len(pending) == 2 and all(item["eventId"] == owned["Rubric · Duyệt yêu cầu tham gia"] for item in pending)
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT status FROM invitations WHERE user_id=?", (user_id,)).fetchall() == [("pending",)]
+            assert {row[0] for row in db.execute("SELECT status FROM join_requests WHERE user_id=?", (user_id,))} == {
+                "pending", "accepted", "declined",
+            }
+        return owned, incoming, pending
+
+    owned, incoming, pending = check_fixture()
+    assert call(tcp_port, "event-delete", {"id": owned["Rubric · Sự kiện để sửa hoặc xóa"]}, token_for_test)["ok"]
+    assert call(tcp_port, "friend-respond", {"requestId": incoming[0]["id"], "accept": True}, token_for_test)["ok"]
+    assert call(tcp_port, "join-respond", {"requestId": pending[0]["id"], "accept": True}, token_for_test)["ok"]
+    [invitation] = call(tcp_port, "inbox", token=token_for_test)["data"]["invitations"]
+    assert call(tcp_port, "invitation-respond", {"invitationId": invitation["id"], "accept": True}, token_for_test)["ok"]
+    assert api("admin-reset-test", token=token)[0] == 200
+    token_for_test = call(tcp_port, "login", payload)["data"]["token"]
+    assert check_fixture()[0] == owned
+    assert any(item["action"] == "admin.reset-test" for item in call(tcp_port, "activity", token=token)["data"])
 
 
 def check_web_watch(tcp_port, web_port):
@@ -619,5 +708,6 @@ with tempfile.TemporaryDirectory(prefix="evently-c-") as directory:
         assert {event["id"] for event in call(port, "events", token=session)["data"]} == {
             private_event, shared_event,
         }
+        check_admin(port, web, database)
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT count(*) FROM client_exchanges").fetchone()[0] >= 6

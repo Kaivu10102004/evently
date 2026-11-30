@@ -128,6 +128,21 @@ SQL
 
 Nhật ký giao tiếp chỉ lưu thông tin tóm tắt. Nội dung request và response, ID tùy ý do client nhập, mật khẩu và token được giữ ngoài bản ghi. `--trace-web` là tuỳ chọn riêng để xem tóm tắt HTTP trực tiếp trong terminal.
 
+### Quản trị trên bản C
+
+Mở [Quản trị](http://127.0.0.1:3001/#admin) bằng tài khoản đã được cấp quyền. Trang hiển thị số tài khoản, phiên, sự kiện, yêu cầu đang chờ, nhật ký hoạt động và nhật ký giao tiếp.
+
+**Khôi phục dữ liệu mẫu** đưa `test@gmail.com` về bộ mẫu để thử lại. Thao tác thay thế sự kiện do tài khoản test tạo, bạn bè, lời mời và yêu cầu tham gia liên quan. Tài khoản giữ email, mật khẩu và lịch sử nhật ký rồi cần đăng nhập lại. Để có đủ bạn bè và tình huống tương tác, hãy tạo các tài khoản demo bằng lệnh seed C bên dưới trước khi khôi phục.
+
+Để cấp quyền trên một SQLite thử nghiệm mới, đăng ký tài khoản quản trị bằng mật khẩu do bạn chọn. Sau đó chạy lệnh cục bộ với đúng file server đang dùng:
+
+```bash
+sqlite3 evently-dev.sqlite3 "INSERT OR IGNORE INTO admin_accounts(user_id)
+  SELECT id FROM users WHERE email='admin@gmail.com';"
+```
+
+Tải lại trang hoặc đăng nhập lại để thấy mục **Quản trị**. Server kiểm tra quyền cho cả HTTP và TCP.
+
 ### Dữ liệu demo cho bản C
 
 Chạy bản C với một file SQLite dành cho thử nghiệm, rồi mở terminal khác và truyền đúng đường dẫn file đang dùng:

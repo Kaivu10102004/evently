@@ -94,6 +94,9 @@ int database_initialize(const char *path)
     if (status == SQLITE_OK)
         status = sqlite3_exec(db,
             "BEGIN;"
+            "CREATE TABLE IF NOT EXISTS admin_accounts ("
+            " user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE"
+            ");"
             "CREATE TABLE IF NOT EXISTS client_exchanges ("
             " id INTEGER PRIMARY KEY,"
             " at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),"

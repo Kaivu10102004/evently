@@ -87,6 +87,7 @@ Mật khẩu chung của tài khoản demo là `EventlyDemo2026!`.
 
 1. Trâm mở **Kiểm thử công khai** rồi bấm **Gửi yêu cầu tham gia**. Xác nhận sự kiện báo **Chờ duyệt** và số người tham dự giữ nguyên.
 2. Linh tải lại **Lời mời → Xin tham gia** (`/#inbox`). Bấm **Duyệt yêu cầu** cho Trâm. Trâm tải lại danh sách sự kiện và kiểm tra nhãn **Đã tham gia**. Mở chi tiết để thấy số người tham dự tăng một.
+   Để kiểm tra số request, mở **Network → Fetch/XHR** ở cửa sổ của Linh, xóa danh sách request rồi bấm **Duyệt yêu cầu**. Có một `POST /api` với `action: "join-respond"`. Trong **Response**, kiểm tra `data.eventId` và `data.attendees`. Yêu cầu vừa duyệt biến mất khỏi Hộp thư.
    Nếu tab **Xin tham gia** trống, kiểm tra bạn đang dùng tài khoản chủ của sự kiện công khai còn sắp diễn ra. Khi xóa sự kiện, các yêu cầu gắn với sự kiện đó cũng bị xóa. Hãy tạo một sự kiện công khai mới và gửi lại yêu cầu từ tài khoản thứ hai.
 3. Thử từ chối một yêu cầu đã seed, ví dụ yêu cầu của Hoàng Nam cho **Picnic và đọc thơ**. Đăng nhập `nam@demo.evently.test` và kiểm tra có thể gửi lại. Đăng nhập Linh để xác nhận yêu cầu mới xuất hiện.
 4. Mở **Nhật ký** (`/#activity`) bằng Linh và lọc theo **Sự kiện**, **Bạn bè** hoặc **Đăng nhập**. Tìm các thao tác vừa làm. Mỗi tài khoản thấy nhật ký của chính mình. Qua TCP, gọi `activity` với token của Linh để xem trường `action`, `at` và `detail`; bản ghi `event.create` có `detail.eventId`.
@@ -257,9 +258,9 @@ Dùng Clang, `llvm-profdata`, `llvm-cov` và Python 3. Script in coverage theo f
 sh scripts/coverage-c.sh
 ```
 
-Toàn bộ CTest đạt **90,71% line coverage** (2.129/2.347 dòng) và **71,77% branch coverage** trên macOS arm64. Phạm vi gồm server C và client TCP viết trong repo, kể cả chế độ theo dõi và lưu nhật ký giao tiếp. Mã test và các thư viện bên ngoài nằm ngoài mẫu đo.
+Toàn bộ CTest đạt **90,78% line coverage** (2.314/2.549 dòng) và **71,72% branch coverage** trên macOS arm64. Phạm vi gồm server C và client TCP viết trong repo, kể cả chế độ theo dõi và lưu nhật ký giao tiếp. Mã test và các thư viện bên ngoài nằm ngoài mẫu đo.
 
-Hai nhóm unit test đạt **92,54% line coverage** (1.104/1.193 dòng) trên các module nghiệp vụ, SQLite và JSON mà chúng liên kết. Chạy `sh scripts/coverage-c.sh --unit-only` để kiểm tra riêng. Các module socket, HTTP và client TCP nằm trong phép đo toàn bộ CTest.
+Hai nhóm unit test đạt **92,47% line coverage** (1.290/1.395 dòng) trên các module nghiệp vụ, SQLite và JSON mà chúng liên kết. Chạy `sh scripts/coverage-c.sh --unit-only` để kiểm tra riêng. Các module socket, HTTP và client TCP nằm trong phép đo toàn bộ CTest.
 
 ### Kiểm tra tải
 

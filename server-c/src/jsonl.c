@@ -80,17 +80,36 @@ static bool has_finite_numbers(struct json_object *value)
     return true;
 }
 
+/* Never copy arbitrary client strings into a log. */
+static const char *safe_action(struct json_object *action)
+{
+    static const char *const actions[] = {
+        "echo", "register", "login", "me", "logout", "profile-update",
+        "public-events", "events", "event-create", "event-update", "event-delete",
+        "users", "friends", "friend-requests", "friend-request", "friend-respond", "friend-remove",
+        "invite", "invitation-respond", "inbox", "join-request", "join-requests", "join-respond", "activity"
+    };
+    if (json_object_is_type(action, json_type_string)) {
+        const char *text = json_object_get_string(action);
+        size_t length = (size_t)json_object_get_string_len(action);
+        for (size_t i = 0; i < sizeof(actions) / sizeof(*actions); ++i)
+            if (strlen(actions[i]) == length && memcmp(actions[i], text, length) == 0)
+                return actions[i];
+    }
+    return "unknown";
+}
+
 static struct action_result dispatch(sqlite3 *db, const char *action,
-                                     struct json_object *payload, const char *token)
+                                     struct json_object *payload, const char *token, char actor[37])
 {
     bool join_action = is_join_action(action);
     bool social_action = is_social_action(action);
     if (!join_action && !social_action && !is_event_action(action))
-        return accounts_execute(db, action, payload, token);
+        return accounts_execute(db, action, payload, token, actor);
     if (strcmp(action, "public-events") == 0)
         return events_execute(db, action, payload, NULL);
 
-    struct action_result viewer = accounts_execute(db, "me", NULL, token);
+    struct action_result viewer = accounts_execute(db, "me", NULL, token, actor);
     if (viewer.error)
         return viewer;
     const char *id = string_field(viewer.data, "id");
@@ -106,9 +125,11 @@ static struct action_result dispatch(sqlite3 *db, const char *action,
 }
 
 static struct json_object *respond(sqlite3 *db, const char *line, size_t length,
-                                  const char *bearer, int *status)
+                                  const char *bearer, int *status, struct response_metadata *metadata)
 {
     *status = 400;
+    if (metadata)
+        *metadata = (struct response_metadata){.action = "unknown", .items = -1};
     if (length > EVENTLY_LINE_LIMIT)
         return jsonl_error("Dòng JSON vượt quá 64 KiB.");
     if (memchr(line, '\0', length))
@@ -135,6 +156,8 @@ static struct json_object *respond(sqlite3 *db, const char *line, size_t length,
         json_object_object_get_ex(request, "id", &id);
         json_object_object_get_ex(request, "action", &action);
         json_object_object_get_ex(request, "payload", &payload);
+        if (metadata)
+            metadata->action = safe_action(action);
         if (id && !json_object_is_type(id, json_type_string)
                && !json_object_is_type(id, json_type_int)
                && !json_object_is_type(id, json_type_double)) {
@@ -160,8 +183,11 @@ static struct json_object *respond(sqlite3 *db, const char *line, size_t length,
                 token = NULL;
             struct action_result result = {.error = "Thao tác không được hỗ trợ."};
             if (db && strlen(name) == (size_t)json_object_get_string_len(action))
-                result = dispatch(db, name, payload, bearer ? bearer : token);
+                result = dispatch(db, name, payload, bearer ? bearer : token,
+                                  metadata ? metadata->actor : NULL);
             *status = result.error ? (result.status ? result.status : 400) : 200;
+            if (metadata && json_object_is_type(result.data, json_type_array))
+                metadata->items = (int)json_object_array_length(result.data);
             response = envelope(id, result.error, result.data);
             json_object_put(result.data);
         }
@@ -170,16 +196,17 @@ static struct json_object *respond(sqlite3 *db, const char *line, size_t length,
     return response;
 }
 
-struct json_object *jsonl_respond(sqlite3 *db, const char *line, size_t length)
+struct json_object *jsonl_respond(sqlite3 *db, const char *line, size_t length,
+                                 struct response_metadata *metadata)
 {
     int status;
-    return respond(db, line, length, NULL, &status);
+    return respond(db, line, length, NULL, &status, metadata);
 }
 
 struct json_object *api_respond(sqlite3 *db, const char *body, size_t length,
-                               const char *bearer, int *status)
+                               const char *bearer, int *status, struct response_metadata *metadata)
 {
-    struct json_object *response = respond(db, body, length, bearer, status);
+    struct json_object *response = respond(db, body, length, bearer, status, metadata);
     if (response)
         json_object_object_del(response, "id");
     return response;

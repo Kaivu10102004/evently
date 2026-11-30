@@ -5,6 +5,7 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
+#include <stdio.h>
 #include <stdbool.h>
 #include <string.h>
 #include <time.h>
@@ -264,12 +265,19 @@ static struct action_result update_profile(sqlite3 *db, struct json_object *user
 }
 
 struct action_result accounts_execute(sqlite3 *db, const char *action,
-                                       struct json_object *payload, const char *token)
+                                       struct json_object *payload, const char *token, char actor[37])
 {
-    if (strcmp(action, "register") == 0)
-        return register_user(db, payload);
-    if (strcmp(action, "login") == 0)
-        return login(db, payload);
+    bool registering = strcmp(action, "register") == 0;
+    if (registering || strcmp(action, "login") == 0) {
+        struct action_result result = registering ? register_user(db, payload) : login(db, payload);
+        if (actor && result.data) {
+            struct json_object *user = json_object_object_get(result.data, "user");
+            const char *id = string_field(user, "id");
+            if (id)
+                snprintf(actor, 37, "%s", id);
+        }
+        return result;
+    }
 
     if (strcmp(action, "me") != 0 && strcmp(action, "profile-update") != 0
         && strcmp(action, "logout") != 0)
@@ -296,10 +304,12 @@ struct action_result accounts_execute(sqlite3 *db, const char *action,
     sqlite3_finalize(query);
     if (!user)
         return failure(status == SQLITE_DONE ? need_session : storage_error);
+    const char *id = json_object_get_string(json_object_object_get(user, "id"));
+    if (actor)
+        snprintf(actor, 37, "%s", id);
     if (strcmp(action, "me") == 0)
         return success(user);
 
-    const char *id = json_object_get_string(json_object_object_get(user, "id"));
     struct action_result result = strcmp(action, "logout") == 0
         ? logout(db, id, digest) : update_profile(db, user, payload);
     json_object_put(user);

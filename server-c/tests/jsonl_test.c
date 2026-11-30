@@ -7,7 +7,10 @@
 
 static void check_bytes(const char *request, size_t length, const char *expected)
 {
-    struct json_object *response = jsonl_respond(NULL, request, length);
+    struct response_metadata metadata;
+    struct json_object *response = jsonl_respond(NULL, request, length, &metadata);
+    if (!metadata.action)
+        exit(EXIT_FAILURE);
     struct json_object *target = json_tokener_parse(expected);
     if (!response || !target || !json_object_equal(response, target)) {
         fprintf(stderr, "Request (%zu bytes): %.80s\nExpected: %s\nReceived: %s\n", length, request, expected,

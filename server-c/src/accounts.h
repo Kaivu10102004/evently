@@ -4,6 +4,6 @@
 #include "support.h"
 
 struct action_result accounts_execute(sqlite3 *db, const char *action,
-                                       struct json_object *payload, const char *token);
+                                       struct json_object *payload, const char *token, char actor[37]);
 
 #endif

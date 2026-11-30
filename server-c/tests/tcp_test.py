@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -539,6 +540,60 @@ def check_web_watch(tcp_port, web_port):
             watch.wait(timeout=5)
 
 
+def check_exchange_log(tcp_port, web_port, database):
+    credentials = {"name": "Trace Demo", "email": "trace@example.test", "password": "only-in-request"}
+    status, _, body = web_call(web_port, "POST", "/api", json.dumps({
+        "action": "register", "payload": credentials,
+    }))
+    assert status == 200
+    data = json.loads(body)["data"]
+    token, actor = data["token"], data["user"]["id"]
+    with open_connection(tcp_port) as conn, conn.makefile("rb") as replies:
+        client_port = conn.getsockname()[1]
+        for message in (
+            {"id": 1, "action": "me", "token": token},
+            {"id": "only-in-request", "action": "echo", "payload": {"text": "only-in-request"}},
+            {"id": 3, "action": "logout", "token": token},
+        ):
+            conn.sendall(json.dumps(message).encode() + b"\n")
+            assert read(replies)["ok"]
+
+    status, _, _ = web_call(web_port, "POST", "/api", '{"action":"me"}',
+                            {"Authorization": f"Bearer {token}"})
+    assert status == 401
+    status, _, body = web_call(web_port, "POST", "/api", '{"action":"public-events"}')
+    assert status == 200
+    event_count = len(json.loads(body)["data"])
+
+    with sqlite3.connect(database) as db:
+        db.row_factory = sqlite3.Row
+        for _ in range(100):
+            rows = [dict(row) for row in db.execute("SELECT * FROM client_exchanges ORDER BY id")]
+            if any(row["action"] == "public-events" and row["response_items"] == event_count
+                   for row in rows):
+                break
+            time.sleep(.02)
+        else:
+            raise AssertionError("HTTP response did not reach exchange log")
+
+    http = [row for row in rows if row["protocol"] == "HTTP"]
+    registered = next(row for row in http if row["action"] == "register")
+    assert registered["actor_id"] == actor and registered["ok"] == 1
+    assert registered["http_status"] == 200 and registered["response_stage"] == "sent"
+    lost = next(row for row in http if row["action"] == "me")
+    assert lost["http_status"] == 401 and lost["ok"] == 0 and lost["actor_id"] is None
+
+    tcp = [row for row in rows if row["protocol"] == "TCP" and row["client_port"] == client_port]
+    assert [row["request_number"] for row in tcp] == [1, 2, 3]
+    assert [row["action"] for row in tcp] == ["me", "echo", "logout"]
+    assert [row["actor_id"] for row in tcp] == [actor, None, actor]
+    assert len({row["connection_id"] for row in tcp}) == 1 and len(tcp[0]["connection_id"]) == 36
+    assert all(row["http_status"] is None and row["response_stage"] == "prepared" for row in tcp)
+    assert all(row["client_address"] == "127.0.0.1" and row["duration_ms"] >= 0 for row in rows)
+    dump = json.dumps(rows)
+    assert all(value not in dump for value in (credentials["password"], credentials["email"], token))
+
+
 with tempfile.TemporaryDirectory(prefix="evently-c-") as directory:
     database = Path(directory) / "evently.sqlite3"
     with start_server(database) as (port, web):
@@ -551,7 +606,10 @@ with tempfile.TemporaryDirectory(prefix="evently-c-") as directory:
         private_event = check_event_flows(port, database, session)
         check_social_flows(port, session, profile, private_event)
         shared_event = check_shared_web(port, web)
-    with start_server(database, "--trace-web") as (port, web):
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT count(*) FROM client_exchanges").fetchone() == (0,)
+    with start_server(database, "--trace-web", "--log-exchanges") as (port, web):
+        check_exchange_log(port, web, database)
         check_web_watch(port, web)
         assert call(port, "me", token=session)["data"] == profile
         relogin = call(port, "login", {
@@ -561,3 +619,5 @@ with tempfile.TemporaryDirectory(prefix="evently-c-") as directory:
         assert {event["id"] for event in call(port, "events", token=session)["data"]} == {
             private_event, shared_event,
         }
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT count(*) FROM client_exchanges").fetchone()[0] >= 6

@@ -87,12 +87,15 @@ Mật khẩu chung của tài khoản demo là `EventlyDemo2026!`.
 
 1. Trâm mở **Kiểm thử công khai** rồi bấm **Gửi yêu cầu tham gia**. Xác nhận sự kiện báo **Chờ duyệt** và số người tham dự giữ nguyên.
 2. Linh tải lại **Lời mời → Xin tham gia** (`/#inbox`). Bấm **Duyệt yêu cầu** cho Trâm. Trâm tải lại danh sách sự kiện và kiểm tra nhãn **Đã tham gia**. Mở chi tiết để thấy số người tham dự tăng một.
+   Nếu tab **Xin tham gia** trống, kiểm tra bạn đang dùng tài khoản chủ của sự kiện công khai còn sắp diễn ra. Khi xóa sự kiện, các yêu cầu gắn với sự kiện đó cũng bị xóa. Hãy tạo một sự kiện công khai mới và gửi lại yêu cầu từ tài khoản thứ hai.
 3. Thử từ chối một yêu cầu đã seed, ví dụ yêu cầu của Hoàng Nam cho **Picnic và đọc thơ**. Đăng nhập `nam@demo.evently.test` và kiểm tra có thể gửi lại. Đăng nhập Linh để xác nhận yêu cầu mới xuất hiện.
 4. Mở **Nhật ký** (`/#activity`) bằng Linh và lọc theo **Sự kiện**, **Bạn bè** hoặc **Đăng nhập**. Tìm các thao tác vừa làm. Mỗi tài khoản thấy nhật ký của chính mình. Qua TCP, gọi `activity` với token của Linh để xem trường `action`, `at` và `detail`; bản ghi `event.create` có `detail.eventId`.
 
 ## Kiểm tra giao tiếp server và client
 
 Muốn xem các lượt gọi web tự hiện trong terminal, dùng [chế độ theo dõi realtime](../README.md#theo-dõi-web-trực-tiếp-trong-client-tcp). Sau khi bật trên server, chạy `./server-c/build/evently-tcp 4001 --watch` rồi thao tác trên web. Terminal hiển thị action và mã phản hồi theo từng cặp.
+
+Muốn xem lại các lượt đã xảy ra, bật [nhật ký giao tiếp trong SQLite](../README.md#lưu-nhật-ký-giao-tiếp-http-và-tcp) bằng `--log-exchanges`. Khi thử nhiều dòng trên cùng một client TCP, đối chiếu `connection_id` và `request_number`. Với HTTP, kiểm tra thêm mã phản hồi và trạng thái ghi socket. Nhật ký nghiệp vụ của từng tài khoản vẫn nằm ở trang **Nhật ký**.
 
 ### Kiểm tra cổng và tiến trình nhận
 
@@ -254,9 +257,9 @@ Dùng Clang, `llvm-profdata`, `llvm-cov` và Python 3. Script in coverage theo f
 sh scripts/coverage-c.sh
 ```
 
-Toàn bộ CTest đạt **90,38% line coverage** (2.039/2.256 dòng) và **71,57% branch coverage** trên macOS arm64. Phạm vi gồm server C và client TCP viết trong repo, kể cả chế độ theo dõi realtime. Mã test và các thư viện bên ngoài nằm ngoài mẫu đo.
+Toàn bộ CTest đạt **90,71% line coverage** (2.129/2.347 dòng) và **71,77% branch coverage** trên macOS arm64. Phạm vi gồm server C và client TCP viết trong repo, kể cả chế độ theo dõi và lưu nhật ký giao tiếp. Mã test và các thư viện bên ngoài nằm ngoài mẫu đo.
 
-Hai nhóm unit test đạt **92,21% line coverage** (1.054/1.143 dòng) trên các module nghiệp vụ, SQLite và JSON mà chúng liên kết. Chạy `sh scripts/coverage-c.sh --unit-only` để kiểm tra riêng. Các module socket, HTTP và client TCP nằm trong phép đo toàn bộ CTest.
+Hai nhóm unit test đạt **92,54% line coverage** (1.104/1.193 dòng) trên các module nghiệp vụ, SQLite và JSON mà chúng liên kết. Chạy `sh scripts/coverage-c.sh --unit-only` để kiểm tra riêng. Các module socket, HTTP và client TCP nằm trong phép đo toàn bộ CTest.
 
 ### Kiểm tra tải
 

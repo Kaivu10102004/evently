@@ -105,6 +105,29 @@ Khởi động server thử nghiệm với `--trace-web`, rồi chạy client �
 
 Mở hoặc tải lại trang [Sự kiện](http://127.0.0.1:3001/#events). Mỗi `POST /api` hiện hai dòng **CLIENT → SERVER** và **SERVER → CLIENT** với cùng số thứ tự. Luồng theo dõi hiện tên action và mã HTTP, giữ nội dung biểu mẫu, mật khẩu và token riêng tư. Dùng **DevTools → Network** khi cần đối chiếu payload hoặc response đầy đủ. Nhấn **Ctrl+C** để thoát chế độ xem.
 
+### Lưu nhật ký giao tiếp HTTP và TCP
+
+Bật `--log-exchanges` khi chạy server C để lưu các lượt gọi `POST /api` và yêu cầu JSON Lines đã được bộ xử lý TCP nhận. Dùng lại đường dẫn `--db` khi khởi động lại để tiếp tục ghi vào cùng file.
+
+```bash
+./server-c/build/evently-server --db evently-dev.sqlite3 --log-exchanges
+```
+
+Bảng `client_exchanges` lưu thời điểm UTC, giao thức, địa chỉ và cổng nguồn, ID kết nối do server đặt, số thứ tự trong kết nối và ID tài khoản khi xác thực. Mỗi dòng còn có action, `ok`, mã HTTP nếu có, số phần tử nếu phản hồi là một danh sách và thời gian xử lý. HTTP ghi `sent` hoặc `send_failed` theo kết quả ghi socket. TCP ghi `prepared` khi worker đã tạo phản hồi để gửi. Các kết quả này mô tả phía server.
+
+```bash
+sqlite3 -readonly -header -column evently-dev.sqlite3 <<'SQL'
+SELECT x.id, x.at, x.protocol, x.client_address || ':' || x.client_port AS client,
+       COALESCE(u.name, 'Khách') AS account, x.action, x.ok,
+       x.http_status, x.response_stage, x.response_items, x.duration_ms
+FROM client_exchanges AS x
+LEFT JOIN users AS u ON u.id = x.actor_id
+ORDER BY x.id DESC LIMIT 20;
+SQL
+```
+
+Nhật ký giao tiếp chỉ lưu thông tin tóm tắt. Nội dung request và response, ID tùy ý do client nhập, mật khẩu và token được giữ ngoài bản ghi. `--trace-web` là tuỳ chọn riêng để xem tóm tắt HTTP trực tiếp trong terminal.
+
 ### Dữ liệu demo cho bản C
 
 Chạy bản C với một file SQLite dành cho thử nghiệm, rồi mở terminal khác và truyền đúng đường dẫn file đang dùng:

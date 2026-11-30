@@ -1,5 +1,6 @@
 #include "jsonl.h"
 #include "http.h"
+#include "exchanges.h"
 #include "web_trace.h"
 #include "workers.h"
 
@@ -46,10 +47,12 @@ struct client {
     bool close_after_write;
     bool watching;
     uint64_t trace_cursor;
+    struct exchange_peer peer;
 };
 
 static volatile sig_atomic_t stopped;
 static bool trace_web;
+static bool log_exchanges;
 
 static void stop(int signal_number)
 {
@@ -138,7 +141,9 @@ static bool prepare_response(struct workers *workers, int slot, struct client *c
             return queue_response(client, json_tokener_parse(WEB_WATCH_READY), now);
         }
         if (leading < length) {
-            if (!workers_submit(workers, slot, client->generation, line, length))
+            if (log_exchanges)
+                ++client->peer.request_number;
+            if (!workers_submit(workers, slot, client->generation, line, length, &client->peer))
                 return queue_response(client, jsonl_error("Máy chủ đang bận, vui lòng thử lại."), now);
             client->working = true;
             client->deadline = now + REQUEST_TIMEOUT;
@@ -207,7 +212,9 @@ static bool accept_clients(int listener, struct client *clients[], uint64_t *gen
     for (int i = 1; i <= CLIENT_LIMIT; ++i) {
         if (clients[i])
             continue;
-        int fd = accept(listener, NULL, NULL);
+        struct sockaddr_in address = {0};
+        socklen_t size = sizeof(address);
+        int fd = accept(listener, (struct sockaddr *)&address, &size);
         if (fd < 0) {
             if (errno == EINTR || errno == ECONNABORTED)
                 continue;
@@ -224,6 +231,8 @@ static bool accept_clients(int listener, struct client *clients[], uint64_t *gen
         client->fd = fd;
         client->generation = ++*generation;
         client->deadline = now + IDLE_TIMEOUT;
+        if (log_exchanges)
+            exchange_peer_init(&client->peer, &address);
         clients[i] = client;
     }
     return true;
@@ -335,6 +344,10 @@ int main(int argc, char **argv)
             trace_web = true;
             continue;
         }
+        if (strcmp(argv[index], "--log-exchanges") == 0) {
+            log_exchanges = true;
+            continue;
+        }
         if (index + 1 < argc && strcmp(argv[index], "--db") == 0
             && argv[index + 1][0] && strcmp(argv[index + 1], ":memory:") != 0) {
             path = argv[++index];
@@ -359,7 +372,7 @@ int main(int argc, char **argv)
             }
         }
         fprintf(stderr, "Usage: %s [--tcp-port 0-65535] [--http-port 0-65535]"
-                        " [--db sqlite-path] [--public-dir directory] [--trace-web]\n", argv[0]);
+                        " [--db sqlite-path] [--public-dir directory] [--trace-web] [--log-exchanges]\n", argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -402,7 +415,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     unsigned short http_port = (unsigned short)web_port;
-    struct http_server *http = http_start(path, web_root, &http_port, trace_web);
+    struct http_server *http = http_start(path, web_root, &http_port, trace_web, log_exchanges);
     if (!http) {
         fprintf(stderr, "Could not start Evently HTTP on port %ld, public directory: %s\n", web_port, web_root);
         close(fd);

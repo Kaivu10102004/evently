@@ -12,7 +12,9 @@
 static struct json_object *call(sqlite3 *db, const char *body, const char *token, int expected)
 {
     int status = 0;
-    struct json_object *response = api_respond(db, body, strlen(body), token, &status);
+    struct response_metadata metadata;
+    struct json_object *response = api_respond(db, body, strlen(body), token, &status, &metadata);
+    CHECK(metadata.action);
     if (!response || status != expected) {
         fprintf(stderr, "Expected status %d, got %d for %s\n", expected, status, body);
         exit(EXIT_FAILURE);

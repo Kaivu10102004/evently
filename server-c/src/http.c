@@ -5,6 +5,7 @@
 #include "http.h"
 
 #include "database.h"
+#include "exchanges.h"
 #include "jsonl.h"
 #include "web_trace.h"
 
@@ -40,6 +41,7 @@ struct http_server {
     int root;
     atomic_bool stopping;
     bool trace_web;
+    bool log_exchanges;
     size_t running;
     struct http_worker workers[HTTP_WORKERS];
 };
@@ -482,7 +484,7 @@ static void serve_static(const struct transfer *io, struct request *r, bool head
     close(file);
 }
 
-static void serve_client(const struct http_worker *worker, int fd)
+static void serve_client(const struct http_worker *worker, int fd, const struct sockaddr_in *address)
 {
     struct transfer io = {.server = worker->server, .fd = fd, .deadline = seconds() + IO_TIMEOUT};
     struct request r = {0};
@@ -509,11 +511,23 @@ static void serve_client(const struct http_worker *worker, int fd)
         if (r.auth_seen)
             bearer = !strncasecmp(r.authorization, "Bearer ", 7) ? r.authorization + 7 : "";
         int status;
-        struct json_object *response = api_respond(worker->db, r.body, r.body_size, bearer, &status);
+        bool logging = worker->server->log_exchanges;
+        bool watching = worker->server->trace_web;
+        int64_t started = logging ? exchange_time_ms() : 0;
+        struct response_metadata metadata;
+        struct json_object *response = api_respond(worker->db, r.body, r.body_size, bearer, &status,
+                                                   logging || watching ? &metadata : NULL);
         io.deadline = seconds() + IO_TIMEOUT;
         struct json_write result = write_json(&io, status, response, NULL, false);
-        if (worker->server->trace_web)
-            web_trace_record(r.body, r.body_size, result.status, result.sent);
+        if (watching)
+            web_trace_record(metadata.action, result.status, result.sent);
+        if (logging) {
+            struct exchange_peer peer;
+            exchange_peer_init(&peer, address);
+            peer.request_number = 1;
+            exchange_record(worker->db, &peer, &metadata, result.status < 400,
+                            result.status, result.sent, started);
+        }
     } else if (method == HTTP_GET || head) {
         serve_static(&io, &r, head);
     } else {
@@ -529,10 +543,12 @@ static void *run(void *context)
         struct transfer listen_io = {.server = server, .fd = server->listener, .deadline = seconds() + 1};
         if (!wait_ready(&listen_io, POLLIN))
             continue;
-        int fd = accept(server->listener, NULL, NULL);
+        struct sockaddr_in address = {0};
+        socklen_t size = sizeof(address);
+        int fd = accept(server->listener, (struct sockaddr *)&address, &size);
         if (fd >= 0) {
             if (nonblocking(fd))
-                serve_client(worker, fd);
+                serve_client(worker, fd, &address);
             close(fd);
         }
     }
@@ -540,13 +556,14 @@ static void *run(void *context)
 }
 
 struct http_server *http_start(const char *database, const char *public_dir, unsigned short *port,
-                               bool trace_web)
+                               bool trace_web, bool log_exchanges)
 {
     struct http_server *server = calloc(1, sizeof(*server));
     if (!server)
         return NULL;
     atomic_init(&server->stopping, false);
     server->trace_web = trace_web;
+    server->log_exchanges = log_exchanges;
     server->root = open(public_dir, O_RDONLY | O_DIRECTORY);
     server->listener = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in address = {

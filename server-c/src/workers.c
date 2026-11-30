@@ -1,6 +1,7 @@
 #include "workers.h"
 
 #include "database.h"
+#include "exchanges.h"
 #include "jsonl.h"
 
 #include <errno.h>
@@ -17,6 +18,7 @@ struct job {
     struct job *next;
     struct completion completion;
     size_t length;
+    struct exchange_peer peer;
     char line[];
 };
 
@@ -82,7 +84,15 @@ static void *run(void *context)
             continue;
         }
         pthread_mutex_unlock(&group->lock);
-        job->completion.response = jsonl_respond(worker->db, job->line, job->length);
+        bool logging = job->peer.request_number != 0;
+        int64_t started = logging ? exchange_time_ms() : 0;
+        struct response_metadata metadata;
+        job->completion.response = jsonl_respond(worker->db, job->line, job->length,
+                                                 logging ? &metadata : NULL);
+        if (logging) {
+            bool ok = json_object_get_boolean(json_object_object_get(job->completion.response, "ok"));
+            exchange_record(worker->db, &job->peer, &metadata, ok, 0, false, started);
+        }
         pthread_mutex_lock(&group->lock);
         append(&group->done, job);
         ssize_t written;
@@ -183,7 +193,7 @@ void workers_clear_notifications(const struct workers *group)
 }
 
 bool workers_submit(struct workers *group, int slot, uint64_t generation, const char *line,
-                    size_t length)
+                    size_t length, const struct exchange_peer *peer)
 {
     pthread_mutex_lock(&group->lock);
     bool available = group->outstanding < JOB_LIMIT;
@@ -197,6 +207,7 @@ bool workers_submit(struct workers *group, int slot, uint64_t generation, const 
         return false;
     job->completion = (struct completion){.slot = slot, .generation = generation};
     job->length = length;
+    job->peer = *peer;
     memcpy(job->line, line, length);
 
     pthread_mutex_lock(&group->lock);

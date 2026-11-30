@@ -91,6 +91,24 @@ int database_initialize(const char *path)
         ");"
         "CREATE INDEX IF NOT EXISTS invitations_user ON invitations(user_id,status);"
         "COMMIT;", NULL, NULL, NULL);
+    if (status == SQLITE_OK)
+        status = sqlite3_exec(db,
+            "BEGIN;"
+            "CREATE TABLE IF NOT EXISTS client_exchanges ("
+            " id INTEGER PRIMARY KEY,"
+            " at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),"
+            " protocol TEXT NOT NULL CHECK(protocol IN ('HTTP','TCP')),"
+            " client_address TEXT NOT NULL, client_port INTEGER NOT NULL,"
+            " connection_id TEXT NOT NULL, request_number INTEGER NOT NULL,"
+            " actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,"
+            " action TEXT NOT NULL, ok INTEGER NOT NULL CHECK(ok IN (0,1)),"
+            " http_status INTEGER, response_items INTEGER,"
+            " response_stage TEXT NOT NULL CHECK(response_stage IN ('sent','send_failed','prepared')),"
+            " duration_ms INTEGER NOT NULL"
+            ");"
+            "CREATE INDEX IF NOT EXISTS client_exchanges_connection"
+            " ON client_exchanges(connection_id,request_number);"
+            "COMMIT;", NULL, NULL, NULL);
     sqlite3_close(db);
     return status == SQLITE_OK ? 0 : -1;
 }

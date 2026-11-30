@@ -12,7 +12,7 @@ function client(hash='') {
  const context=vm.createContext({document,location,history:{pushState(_,__,url){location.hash=url.includes('#')?'#'+url.split('#')[1]:'';}},window:{innerWidth:1280,EventlyFilters:filters,addEventListener(){},scrollTo(){}},localStorage:{getItem:k=>storage.get(k)||'',setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},requestAnimationFrame(){},getComputedStyle:()=>({paddingRight:'0'}),setTimeout:()=>0,clearTimeout(){},fetch:async(_,request)=>{const input=JSON.parse(request.body);calls.push(input);return {status:200,json:async()=>({ok:true,data:input.action==='inbox'?{invitations:[]}:[]})};}});
  vm.runInContext(fs.readFileSync('public/app.js','utf8').replace(/\ninit\(\);\s*$/,'')+'\nglobalThis.ui={state,detailModal,createModal,inviteModal,activityPage,routeURL,api};',context);
  const ui=context.ui;ui.state.user={id:'me',name:'Minh',email:'me@example.test'};ui.state.token='session';
- return {...ui,context,modal,app,calls,location,click:(action,extra={})=>handlers.click({target:{closest:()=>({dataset:{action,...extra},setAttribute(){}})}})};
+ return {...ui,context,modal,app,calls,location,storage,click:(action,extra={})=>handlers.click({target:{closest:()=>({dataset:{action,...extra},setAttribute(){}})}})};
 }
 test('owner can create, edit, delete and invite; guest, joined and pending viewers get appropriate actions',()=>{
  const c=client(),event={id:'event',title:'Meetup',owner:'me',ownerName:'Minh',startsAt:new Date(Date.now()+86400000).toISOString(),attendees:['me'],visibility:'public'};
@@ -38,4 +38,31 @@ test('activity history paginates and filters, and all member pages survive deep 
 test('expired session clears local authentication and opens sign-in instead of leaving member UI active',async()=>{
  const c=client();c.context.fetch=async()=>({status:401,json:async()=>({ok:false,error:'Phiên hết hạn'})});
  await assert.rejects(c.api('events'),/Phiên hết hạn/);assert.equal(c.state.token,'');assert.equal(c.state.user,null);assert.equal(c.state.authOpen,true);assert.equal(c.state.page,'events');assert.match(c.modal.innerHTML,/id="auth-form"/);
+});
+test('member header offers logout and clears the local session after server confirmation',async()=>{
+ const c=client('#events');
+ c.storage.set('evently-token','session');
+ await c.click('browse-events');
+ assert.match(c.app.innerHTML,/<button[^>]+class="header-logout"[^>]+data-action="logout"/);
+ let authorization;
+ const fetch=c.context.fetch;
+ c.context.fetch=async(url,options)=>{
+   if(JSON.parse(options.body).action==='logout')authorization=options.headers.authorization;
+   return fetch(url,options);
+ };
+ await c.click('logout');
+ assert.equal(authorization,'Bearer session');
+ assert.deepEqual(c.calls.map(call=>call.action),['logout','public-events']);
+ assert.equal(c.storage.has('evently-token'),false);
+ assert.equal(c.state.user,null);
+ assert.equal(c.state.authOpen,false);
+ assert.match(c.app.innerHTML,/public-workspace/);
+});
+test('logout retains the current session when the server cannot confirm revocation',async()=>{
+ const c=client();
+ c.storage.set('evently-token','session');
+ c.context.fetch=async()=>{throw Error('Không kết nối được server');};
+ await c.click('logout');
+ assert.equal(c.storage.get('evently-token'),'session');
+ assert.equal(c.state.user.id,'me');
 });

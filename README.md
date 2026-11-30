@@ -58,6 +58,8 @@ Bộ kiểm tra Node bao gồm API HTTP chạy trên cổng cục bộ tạm và
 
 Bản C phục vụ giao diện `public/` ở [http://127.0.0.1:3001](http://127.0.0.1:3001) và nhận TCP JSON Lines ở `127.0.0.1:4001`. Hai cổng dùng chung SQLite `evently-dev.sqlite3` theo mặc định. Tạo tài khoản riêng khi thử C. Công cụ nhập tài khoản, sự kiện và token từ `data.json` vẫn đang chờ.
 
+Để giữ tài khoản và sự kiện khi dừng rồi bật lại server, khởi động từ thư mục gốc hoặc truyền lại cùng đường dẫn tuyệt đối vào `--db`. Nút **Đăng xuất** trên thanh điều hướng thu hồi phiên hiện tại. Sau đó bạn có thể đăng nhập lại bằng tài khoản đã lưu.
+
 Build cần CMake 3.16+, trình biên dịch C11, json-c 0.16+, llhttp, SQLite 3.38+ và OpenSSL 1.1.1+. Cài Python 3 để CTest đăng ký bài `tcp-stream`, gồm kiểm thử TCP, HTTP và luồng qua cả hai cổng. Nếu thiếu Python, CTest chạy hai bài C `jsonl-envelope` và `services`. Trên macOS với Homebrew, truyền `-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"` nếu CMake cần đường dẫn OpenSSL.
 
 ```bash

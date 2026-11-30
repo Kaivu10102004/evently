@@ -554,6 +554,10 @@ with tempfile.TemporaryDirectory(prefix="evently-c-") as directory:
     with start_server(database, "--trace-web") as (port, web):
         check_web_watch(port, web)
         assert call(port, "me", token=session)["data"] == profile
+        relogin = call(port, "login", {
+            "email": profile["email"], "password": "Mật khẩu hợp lệ!",
+        })["data"]
+        assert call(port, "me", token=relogin["token"])["data"] == profile
         assert {event["id"] for event in call(port, "events", token=session)["data"]} == {
             private_event, shared_event,
         }

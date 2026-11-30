@@ -18,7 +18,7 @@ async function api(action, payload = {}) {
   const response = await fetch('/api', { method: 'POST', headers: {'content-type':'application/json', ...(state.token ? {authorization:`Bearer ${state.token}`} : {})}, body:JSON.stringify({action,payload}) });
   const result = await response.json();
   if (!result.ok) {
-    if(response.status===401 && requestToken && requestToken===state.token && !['login','register','me'].includes(action)) {
+    if(response.status===401 && requestToken && requestToken===state.token && !['login','register','me','logout'].includes(action)) {
       closeModal();resetMemberState();state.page='events';routeURL('events');render();authModal('login');
     }
     const error=Error(result.error || 'Có lỗi xảy ra. Vui lòng thử lại.');error.status=response.status;throw error;
@@ -141,7 +141,7 @@ function interfaceAccents() {
 function shell(content) {
   const pending = state.invitations.length + state.friendRequests.length + state.joinRequests.length;
   const nav = mobile => `${navButton('home','Tổng quan','spark',0,mobile)}${navButton('events','Sự kiện','calendar',0,mobile)}${navButton('friends','Bạn bè','users',0,mobile)}${navButton('inbox','Lời mời','bell',pending,mobile)}`;
-  app.innerHTML = `<div class="workspace"><header class="app-header"><button class="wordmark-button" data-page="home" aria-label="Evently · Tổng quan">${brand()}</button><nav class="app-nav" aria-label="Điều hướng chính">${nav(false)}</nav><button class="profile-button" data-action="account" aria-label="Tài khoản của ${esc(state.user.name)}">${avatar(state.user)}<span>${esc(state.user.name.split(' ').slice(-2).join(' '))}</span></button></header>
+  app.innerHTML = `<div class="workspace"><header class="app-header"><button class="wordmark-button" data-page="home" aria-label="Evently · Tổng quan">${brand()}</button><nav class="app-nav" aria-label="Điều hướng chính">${nav(false)}</nav><div class="member-header-actions"><button type="button" class="profile-button" data-action="account" aria-label="Tài khoản của ${esc(state.user.name)}">${avatar(state.user)}<span>${esc(state.user.name.split(' ').slice(-2).join(' '))}</span></button><button type="button" class="header-logout" data-action="logout">${logoutIcon} Đăng xuất</button></div></header>
     <main class="workspace-main ${state.page==='events'?'events-main':''}">${interfaceAccents()}${content}</main><footer class="app-footer"><span class="footer-wordmark">evently</span><span></span><button class="quiet-link" data-action="account">Tài khoản ${arrowRight}</button></footer><nav class="mobile-app-nav" aria-label="Điều hướng trên điện thoại">${nav(true)}</nav></div>`;
 }
 function publicShell(content) {
@@ -338,7 +338,9 @@ function render() {
   shell(({home,events:eventsPage,friends:friendsPage,inbox:inboxPage,profile:profilePage,activity:activityPage})[state.page]());
 }
 async function refresh() {
+  const token=state.token;
   const [events,friends,users,friendRequests,joinRequests,activity,inbox] = await Promise.all(['events','friends','users','friend-requests','join-requests','activity','inbox'].map(action=>api(action)));
+  if(token!==state.token||!state.user)return;
   Object.assign(state,{events,friends,users,friendRequests,joinRequests,activity,invitations:inbox.invitations});
   render();
 }
@@ -495,7 +497,14 @@ document.addEventListener('click', async event => {
     else if (action==='invite-friend') inviteModal(id);
     else if (action==='account') accountModal();
     else if (action==='edit-profile') editProfile();
-    else if (action==='logout') {await api('logout').catch(()=>{});closeModal();resetMemberState();state.page='events';await browseEvents();}
+    else if (action==='logout') {
+      const token=state.token;
+      button.disabled=true;
+      try { await api('logout'); }
+      catch(error) { if(error.status!==401)throw error; }
+      if(token!==state.token)return;
+      closeModal();resetMemberState();await browseEvents();
+    }
     else if (action==='delete-event') { const e=state.events.find(e=>e.id===id);modal('Xóa cuộc hẹn này?',e?.title||'Sự kiện sẽ được xóa khỏi lịch hẹn.',`<p class="muted-copy">Thông tin cuộc hẹn và các lời mời liên quan sẽ được gỡ bỏ.</p><div class="form-actions"><button class="btn secondary" data-action="edit-event" data-id="${id}">Quay lại</button><button class="btn" data-action="delete-confirm" data-id="${id}">Xóa cuộc hẹn</button></div>`); }
     else if (action==='unfriend') { const person=state.friends.find(u=>u.id===id);modal('Hủy kết nối bạn bè?',`Bạn và ${person?.name||'người bạn này'} sẽ không còn trong danh sách bạn bè của nhau.`,`<div class="form-actions"><button class="btn secondary" data-action="close-modal">Giữ kết nối</button><button class="btn" data-action="unfriend-confirm" data-id="${id}">Hủy kết bạn</button></div>`); }
     else {
@@ -580,7 +589,12 @@ document.addEventListener('keydown', event => {
 async function init() {
   if(!state.token){if(state.page==='events')await browseEvents(false);else render();return;}
   try{state.user=await api('me');await refresh();}
-  catch{resetMemberState();if(state.page==='events')await browseEvents(false);else render();}
+  catch(error){
+    if(error.status===401)resetMemberState();
+    else state.user=null;
+    if(state.page==='events')await browseEvents(false);
+    else render();
+  }
 }
 document.addEventListener('visibilitychange',()=>document.body.classList.toggle('effects-paused',document.hidden));
 init();

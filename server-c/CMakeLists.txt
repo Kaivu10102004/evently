@@ -39,9 +39,10 @@ add_library(evently_jsonl STATIC
     src/jsonl.c src/accounts.c src/events.c src/requests.c src/social.c src/database.c src/support.c)
 target_link_libraries(evently_jsonl PUBLIC json-c::json-c SQLite::SQLite3 OpenSSL::Crypto)
 
-add_executable(evently-server src/main.c src/workers.c src/http.c)
+add_executable(evently-server src/main.c src/workers.c src/http.c src/web_trace.c)
 target_link_libraries(evently-server PRIVATE evently_jsonl Threads::Threads ${EVENTLY_LLHTTP})
 add_executable(evently-tcp tools/tcp_client.c)
+target_link_libraries(evently-tcp PRIVATE json-c::json-c)
 
 include(CTest)
 if(BUILD_TESTING)

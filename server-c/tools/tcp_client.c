@@ -1,4 +1,7 @@
+#include "../src/web_trace.h"
+
 #include <arpa/inet.h>
+#include <json-c/json.h>
 #include <netinet/in.h>
 #include <signal.h>
 #include <stdio.h>
@@ -7,12 +10,65 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+static int watch_web(FILE *requests, FILE *responses)
+{
+    if (fputs(WEB_WATCH_REQUEST "\n", requests) == EOF || fflush(requests) == EOF) {
+        perror("send watch request");
+        return EXIT_FAILURE;
+    }
+    char *line = NULL;
+    size_t capacity = 0;
+    if (getline(&line, &capacity, responses) < 0 || strcmp(line, WEB_WATCH_READY "\n") != 0) {
+        fprintf(stderr, "Server chưa bật chế độ theo dõi. Khởi động server với --trace-web.\n");
+        free(line);
+        return EXIT_FAILURE;
+    }
+
+    puts("Đang xem HTTP /api theo thời gian thực. Nhấn Ctrl+C để thoát.");
+    fflush(stdout);
+    while (getline(&line, &capacity, responses) >= 0) {
+        struct json_object *exchange = json_tokener_parse(line);
+        struct json_object *id = NULL, *request = NULL, *response = NULL;
+        if (!json_object_object_get_ex(exchange, "id", &id)
+            || !json_object_is_type(id, json_type_int)
+            || !json_object_object_get_ex(exchange, "request", &request)
+            || !json_object_is_type(request, json_type_object)
+            || !json_object_object_get_ex(exchange, "response", &response)
+            || !json_object_is_type(response, json_type_object)) {
+            json_object_put(exchange);
+            free(line);
+            fprintf(stderr, "Phản hồi theo dõi không hợp lệ.\n");
+            return EXIT_FAILURE;
+        }
+        const char *number = json_object_get_string(id);
+        printf("CLIENT → SERVER #%s  %s\n", number,
+               json_object_to_json_string_ext(request, JSON_C_TO_STRING_NOSLASHESCAPE));
+        printf("SERVER → CLIENT #%s  %s\n\n", number, json_object_to_json_string_ext(response, JSON_C_TO_STRING_PLAIN));
+        fflush(stdout);
+        json_object_put(exchange);
+    }
+    free(line);
+    return ferror(responses) ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
-    char *end = NULL;
-    long port = argc == 2 ? strtol(argv[1], &end, 10) : 4001;
-    if (argc > 2 || (argc == 2 && (end == argv[1] || *end)) || port < 1 || port > 65535) {
-        fprintf(stderr, "Usage: %s [tcp-port]\n", argv[0]);
+    long port = 4001;
+    bool watching = false;
+    bool port_given = false;
+    for (int i = 1; i < argc; ++i) {
+        if (!watching && strcmp(argv[i], "--watch") == 0) {
+            watching = true;
+            continue;
+        }
+        char *end = NULL;
+        long candidate = strtol(argv[i], &end, 10);
+        if (!port_given && end != argv[i] && !*end && candidate >= 1 && candidate <= 65535) {
+            port = candidate;
+            port_given = true;
+            continue;
+        }
+        fprintf(stderr, "Usage: %s [tcp-port] [--watch]\n", argv[0]);
         return EXIT_FAILURE;
     }
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
@@ -48,6 +104,12 @@ int main(int argc, char **argv)
         else if (writer >= 0)
             close(writer);
         return EXIT_FAILURE;
+    }
+    if (watching) {
+        int result = watch_web(requests, responses);
+        fclose(requests);
+        fclose(responses);
+        return result;
     }
 
     char *line = NULL;

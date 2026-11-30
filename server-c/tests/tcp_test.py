@@ -2,6 +2,7 @@
 
 import json
 import http.client
+import select
 import sqlite3
 import socket
 import subprocess
@@ -130,10 +131,10 @@ def check_startup_errors(path, tcp_port):
 
 
 @contextmanager
-def start_server(path):
+def start_server(path, *options):
     with subprocess.Popen(
         [SERVER, "--tcp-port", "0", "--http-port", "0", "--db", str(path),
-         "--public-dir", str(Path(__file__).resolve().parents[2] / "public")],
+         "--public-dir", str(Path(__file__).resolve().parents[2] / "public"), *options],
         stdout=subprocess.PIPE, text=True,
     ) as server:
         try:
@@ -496,17 +497,62 @@ def check_shared_web(tcp_port, web_port):
     return event["id"]
 
 
+def check_web_watch(tcp_port, web_port):
+    with subprocess.Popen([CLI, str(tcp_port), "--watch"], stdout=subprocess.PIPE, bufsize=0) as watch:
+        def trace_line():
+            assert select.select([watch.stdout], [], [], 5)[0], "watch output timed out"
+            return watch.stdout.readline().decode("utf-8")
+
+        try:
+            assert "Đang xem" in trace_line()
+            with open_connection(tcp_port) as conn, conn.makefile("rb") as raw:
+                conn.sendall(b'{"action":"watch-web"}\n')
+                assert read(raw) == {"type": "watch-ready"}
+                assert web_call(web_port, "GET", "/")[0] == 200
+                assert not select.select([watch.stdout, raw], [], [], .15)[0]
+                status, _, body = web_call(web_port, "POST", "/api", json.dumps({
+                    "action": "login", "payload": {"email": "demo@example.test", "password": "never-in-trace"},
+                }), {"Authorization": "Bearer never-in-trace"})
+                assert status == 401 and not json.loads(body)["ok"]
+                request, response = trace_line(), trace_line()
+                assert "CLIENT → SERVER" in request and '"action":"login"' in request
+                assert "SERVER → CLIENT" in response and '"status":401' in response
+                assert "never-in-trace" not in request + response and trace_line() == "\n"
+                exchange = read(raw)
+                assert exchange["request"] == {"method": "POST", "path": "/api", "action": "login"}
+                assert exchange["response"] == {"status": 401, "ok": False, "sent": True}
+                assert web_call(web_port, "POST", "/api", '{"action":"public-events"}')[0] == 200
+                assert read(raw)["request"]["action"] == "public-events"
+                assert '"action":"public-events"' in trace_line()
+                assert '"status":200' in trace_line()
+                assert trace_line() == "\n"
+                for body in ('{"action":"never-in-trace"}', '{"action":null}', '{'):
+                    status, _, _ = web_call(web_port, "POST", "/api", body)
+                    exchange = read(raw)
+                    assert exchange["request"]["action"] == "unknown"
+                    assert exchange["response"]["status"] == status
+                    assert '"action":"unknown"' in trace_line()
+                    assert f'"status":{status}' in trace_line()
+                    assert trace_line() == "\n"
+        finally:
+            watch.terminate()
+            watch.wait(timeout=5)
+
+
 with tempfile.TemporaryDirectory(prefix="evently-c-") as directory:
     database = Path(directory) / "evently.sqlite3"
     with start_server(database) as (port, web):
         run(port)
+        disabled = subprocess.run([CLI, str(port), "--watch"], capture_output=True, timeout=5)
+        assert disabled.returncode != 0 and b"--trace-web" in disabled.stderr
         check_startup_errors(database, port)
         check_http_edges(web)
         session, profile = check_account_flows(port, database)
         private_event = check_event_flows(port, database, session)
         check_social_flows(port, session, profile, private_event)
         shared_event = check_shared_web(port, web)
-    with start_server(database) as (port, web):
+    with start_server(database, "--trace-web") as (port, web):
+        check_web_watch(port, web)
         assert call(port, "me", token=session)["data"] == profile
         assert {event["id"] for event in call(port, "events", token=session)["data"]} == {
             private_event, shared_event,

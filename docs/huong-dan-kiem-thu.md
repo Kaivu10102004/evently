@@ -92,10 +92,30 @@ Mật khẩu chung của tài khoản demo là `EventlyDemo2026!`.
 
 ## Kiểm tra giao tiếp server và client
 
+Muốn xem các lượt gọi web tự hiện trong terminal, dùng [chế độ theo dõi realtime](../README.md#theo-dõi-web-trực-tiếp-trong-client-tcp). Sau khi bật trên server, chạy `./server-c/build/evently-tcp 4001 --watch` rồi thao tác trên web. Terminal hiển thị action và mã phản hồi theo từng cặp.
+
+### Kiểm tra cổng và tiến trình nhận
+
+Chạy từ thư mục repo khi server C đã bật. Các ví dụ dưới đây dùng web `3001` và TCP `4001`. Nếu dùng bản riêng, thay bằng `3011` và `4011`.
+
+```bash
+lsof -nP -iTCP:3001 -iTCP:4001 -sTCP:LISTEN
+nc -vz -w 2 127.0.0.1 3001
+nc -vz -w 2 127.0.0.1 4001
+curl --silent --show-error --max-time 5 --output /dev/null \
+  --write-out 'HTTP %{http_code}\n' http://127.0.0.1:3001/
+```
+
+Kết quả đúng là cùng một PID `evently-server` lắng nghe hai cổng, cả hai lần `nc` kết nối được và web trả `HTTP 200`. Các cổng mặc định bind vào `127.0.0.1`, nên hãy mở web và client TCP trên máy chạy server. Trong lúc client C đang mở và chờ nhập ở terminal thứ hai, chạy `lsof -nP -iTCP:4001 -sTCP:ESTABLISHED` để thấy cặp địa chỉ/cổng của hai đầu kết nối. Gửi một dòng `echo` để kiểm tra thêm phản hồi ứng dụng.
+
 ### Quan sát HTTP và TCP
 
 - Web dùng cùng địa chỉ của server C. Mở DevTools → **Network**, bật **Preserve log**, lọc `/api` rồi thực hiện một thao tác. Xem **Payload** để biết `action` và trường đã gửi, **Response** để xem `ok`, `data` hoặc `error`, và **Status** để đối chiếu mã HTTP. Chẳng hạn, `me` với token đã đăng xuất phải trả `401`. Khi chụp minh chứng, che mật khẩu và token.
 - TCP dùng `./server-c/build/evently-tcp 4001`. Dán từng JSON trên một dòng, nhấn Enter và ghép phản hồi với yêu cầu bằng `id`. Server trả `ok:true` kèm `data` hoặc `ok:false` kèm `error`.
+
+Nếu Network trống, mở đúng tab `http://127.0.0.1:3001/#events`, kiểm tra nút ghi đang bật, chọn **Fetch/XHR** rồi tải lại trang khi DevTools đang mở. Ở chế độ khách, tìm dòng **api** với phương thức `POST`. **Payload** phải có `action: "public-events"`; **Response** chứa danh sách sự kiện. Khi đã đăng nhập, tải lại sẽ gọi `me` và các API của thành viên. Sau khi thấy request, bấm vào dòng đó để xem dữ liệu dù request đã hoàn tất.
+
+Gõ tìm kiếm, chuyển **Sắp tới/Đã qua** hoặc áp dụng bộ lọc chỉ cập nhật danh sách đã tải trong trình duyệt. Để quan sát một lần ghi lên server, thử lưu hồ sơ hoặc gửi yêu cầu tham gia. **Preserve log** giữ các request đã ghi qua lần tải trang. Dữ liệu gửi từ `evently-tcp` xuất hiện ở terminal; để xem ở mức gói tin, dùng phần [Xem dữ liệu trên đường truyền](#xem-dữ-liệu-trên-đường-truyền).
 
 ```json
 {"id":"echo-1","action":"echo","payload":{"text":"Xin chào Evently"}}
@@ -105,6 +125,57 @@ Mật khẩu chung của tài khoản demo là `EventlyDemo2026!`.
 ```
 
 `echo-1` phải trả `{"id":"echo-1","ok":true,"data":{"text":"Xin chào Evently"}}`. Sao chép `data.token` từ `login-1` trước khi gửi `profile-1`.
+
+### Đối chiếu cùng một phản hồi giữa HTTP và TCP
+
+Dùng `curl`, `jq` và client C đã build. Trong lúc so sánh, để dữ liệu sự kiện ở trạng thái ổn định. Đoạn dưới chỉ đọc dữ liệu công khai, kiểm tra `ok` ở cả hai phía và kiểm tra TCP trả đúng `id`. Sau đó nó sắp xếp theo ID sự kiện và so toàn bộ trường của từng sự kiện.
+
+```bash
+(
+  set -euo pipefail
+  evidence=$(mktemp -d "${TMPDIR:-/tmp}/evently-network.XXXXXX")
+  curl --fail --silent --show-error --max-time 5 http://127.0.0.1:3001/api \
+    -H 'Content-Type: application/json' \
+    -d '{"action":"public-events","payload":{}}' |
+    jq -eS 'select(.ok == true) | .data | sort_by(.id)' > "$evidence/http.json"
+
+  printf '%s\n' '{"id":"net-list-1","action":"public-events","payload":{}}' |
+    ./server-c/build/evently-tcp 4001 |
+    jq -eS 'select(.ok == true and .id == "net-list-1") | .data | sort_by(.id)' > "$evidence/tcp.json"
+
+  diff -u "$evidence/http.json" "$evidence/tcp.json"
+  printf 'HTTP và TCP khớp nhau. Bằng chứng: %s\n' "$evidence"
+  jq 'length' "$evidence/http.json"
+)
+```
+
+Nếu `diff` không in gì, hai danh sách khớp. Số ở cuối là số sự kiện đã đối chiếu. Nếu bằng 0, nạp dữ liệu demo hoặc tạo sự kiện công khai rồi chạy lại để kiểm tra có dữ liệu thực. `id:"net-list-1"` ghép yêu cầu và phản hồi TCP; `id` của từng sự kiện trong `data` ghép cùng bản ghi giữa web và TCP.
+
+### Xem dữ liệu trên đường truyền
+
+Nếu cần minh chứng ở mức gói tin, dùng bản thử riêng ở phần chuẩn bị, dành TCP `4011` cho lần thử này. Chỉ gửi `echo` chứa chuỗi giả trong lúc bắt gói để bản ghi không chứa thông tin đăng nhập. Trên macOS dùng `lo0`; trên Linux thay bằng `lo`.
+
+Terminal 1 bắt gói loopback:
+
+```bash
+sudo tcpdump -i lo0 -nn -s 0 -A 'tcp port 4011 and host 127.0.0.1'
+```
+
+Terminal 2 gửi một yêu cầu mới qua client C:
+
+```bash
+printf '%s\n' '{"id":"net-wire-1","action":"echo","payload":{"text":"demo-wire"}}' |
+  ./server-c/build/evently-tcp 4011
+```
+
+Dừng bắt gói bằng **Ctrl+C**. Tìm `net-wire-1` ở cả chiều từ cổng tạm của client đến `4011` và chiều phản hồi từ `4011` về client. Phản hồi phải chứa `ok:true` và chuỗi `demo-wire`. Có thể thấy bắt tay TCP `SYN → SYN-ACK → ACK`, dữ liệu và đóng kết nối. Để mở bản ghi trong Wireshark, thay `-A` bằng `-w /tmp/evently-wire.pcap` trước khi bắt, rồi mở file và chọn **Follow TCP Stream**. Ranh giới bản tin JSON Lines được xác định bởi LF trong luồng byte.
+
+| Hiện tượng | Kiểm tra tiếp |
+|---|---|
+| Không kết nối được | Xem đúng PID, cổng và địa chỉ loopback với `lsof` rồi thử `nc` lại. |
+| Kết nối được nhưng TCP chưa trả lời | Kiểm tra cổng `4001`, dấu LF cuối dòng và thử `echo` không dùng token. |
+| Có phản hồi `ok:false` hoặc HTTP 401 | Kiểm tra `action`, `payload` và phiên đăng nhập. Kết nối mạng đã chuyển được yêu cầu. |
+| Hai bên đều trả `ok:true` nhưng dữ liệu khác | Kiểm tra hai cổng có cùng PID, tải lại web sau thay đổi và dùng ID sự kiện để đối chiếu đúng bản ghi. |
 
 ### Chứng minh dữ liệu đi hai chiều
 
@@ -183,7 +254,7 @@ Dùng Clang, `llvm-profdata`, `llvm-cov` và Python 3. Script in coverage theo f
 sh scripts/coverage-c.sh
 ```
 
-Toàn bộ CTest đạt **91,32% line coverage** (1.926/2.109 dòng) và **71,57% branch coverage** trên macOS arm64. Phạm vi gồm server C và client TCP viết trong repo. Mã test và các thư viện bên ngoài nằm ngoài mẫu đo.
+Toàn bộ CTest đạt **90,38% line coverage** (2.039/2.256 dòng) và **71,57% branch coverage** trên macOS arm64. Phạm vi gồm server C và client TCP viết trong repo, kể cả chế độ theo dõi realtime. Mã test và các thư viện bên ngoài nằm ngoài mẫu đo.
 
 Hai nhóm unit test đạt **92,21% line coverage** (1.054/1.143 dòng) trên các module nghiệp vụ, SQLite và JSON mà chúng liên kết. Chạy `sh scripts/coverage-c.sh --unit-only` để kiểm tra riêng. Các module socket, HTTP và client TCP nằm trong phép đo toàn bộ CTest.
 

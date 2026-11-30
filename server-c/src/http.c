@@ -6,6 +6,7 @@
 
 #include "database.h"
 #include "jsonl.h"
+#include "web_trace.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -38,6 +39,7 @@ struct http_server {
     int listener;
     int root;
     atomic_bool stopping;
+    bool trace_web;
     size_t running;
     struct http_worker workers[HTTP_WORKERS];
 };
@@ -140,7 +142,12 @@ static bool write_headers(const struct transfer *io, int status, const char *typ
     return count > 0 && (size_t)count < sizeof(header) && write_all(io, header, (size_t)count);
 }
 
-static void write_json(const struct transfer *io, int status, struct json_object *response,
+struct json_write {
+    int status;
+    bool sent;
+};
+
+static struct json_write write_json(const struct transfer *io, int status, struct json_object *response,
                        const char *extra, bool head)
 {
     static const char fallback[] = "{\"ok\":false,\"error\":\"Lỗi máy chủ.\"}";
@@ -153,9 +160,10 @@ static void write_json(const struct transfer *io, int status, struct json_object
         length = sizeof(fallback) - 1;
         status = 500;
     }
-    if (write_headers(io, status, "application/json; charset=utf-8", length, extra) && !head)
-        write_all(io, text, length);
+    bool sent = write_headers(io, status, "application/json; charset=utf-8", length, extra)
+        && (head || write_all(io, text, length));
     json_object_put(response);
+    return (struct json_write){.status = status, .sent = sent};
 }
 
 static void error_json(const struct transfer *io, int status, const char *message,
@@ -503,7 +511,9 @@ static void serve_client(const struct http_worker *worker, int fd)
         int status;
         struct json_object *response = api_respond(worker->db, r.body, r.body_size, bearer, &status);
         io.deadline = seconds() + IO_TIMEOUT;
-        write_json(&io, status, response, NULL, false);
+        struct json_write result = write_json(&io, status, response, NULL, false);
+        if (worker->server->trace_web)
+            web_trace_record(r.body, r.body_size, result.status, result.sent);
     } else if (method == HTTP_GET || head) {
         serve_static(&io, &r, head);
     } else {
@@ -529,12 +539,14 @@ static void *run(void *context)
     return NULL;
 }
 
-struct http_server *http_start(const char *database, const char *public_dir, unsigned short *port)
+struct http_server *http_start(const char *database, const char *public_dir, unsigned short *port,
+                               bool trace_web)
 {
     struct http_server *server = calloc(1, sizeof(*server));
     if (!server)
         return NULL;
     atomic_init(&server->stopping, false);
+    server->trace_web = trace_web;
     server->root = open(public_dir, O_RDONLY | O_DIRECTORY);
     server->listener = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in address = {

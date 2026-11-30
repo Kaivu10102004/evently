@@ -1,5 +1,6 @@
 #include "jsonl.h"
 #include "http.h"
+#include "web_trace.h"
 #include "workers.h"
 
 #include <arpa/inet.h>
@@ -43,9 +44,12 @@ struct client {
     bool eof;
     bool working;
     bool close_after_write;
+    bool watching;
+    uint64_t trace_cursor;
 };
 
 static volatile sig_atomic_t stopped;
+static bool trace_web;
 
 static void stop(int signal_number)
 {
@@ -123,6 +127,16 @@ static bool prepare_response(struct workers *workers, int slot, struct client *c
         size_t leading = 0;
         while (leading < length && (line[leading] == ' ' || line[leading] == '\t'))
             ++leading;
+        if (length - leading == sizeof(WEB_WATCH_REQUEST) - 1
+            && memcmp(line + leading, WEB_WATCH_REQUEST, sizeof(WEB_WATCH_REQUEST) - 1) == 0) {
+            if (!trace_web) {
+                client->close_after_write = true;
+                return queue_response(client, jsonl_error("Bật --trace-web trên server để theo dõi."), now);
+            }
+            client->watching = true;
+            client->trace_cursor = web_trace_cursor();
+            return queue_response(client, json_tokener_parse(WEB_WATCH_READY), now);
+        }
         if (leading < length) {
             if (!workers_submit(workers, slot, client->generation, line, length))
                 return queue_response(client, jsonl_error("Máy chủ đang bận, vui lòng thử lại."), now);
@@ -183,6 +197,8 @@ static bool send_output(struct workers *workers, int slot, struct client *client
     json_object_put(client->response);
     client->response = NULL;
     client->deadline = now + REQUEST_TIMEOUT;
+    if (client->watching)
+        return true;
     return !client->close_after_write && prepare_response(workers, slot, client, now);
 }
 
@@ -240,17 +256,29 @@ static int serve(int listener, struct workers *workers)
 
     while (!stopped) {
         bool available = false;
+        int poll_timeout = 1000;
         for (int i = 1; i <= CLIENT_LIMIT; ++i) {
             struct client *client = clients[i];
+            if (client && client->watching) {
+                poll_timeout = 100;
+                if (!client->response) {
+                    struct json_object *next = web_trace_next(&client->trace_cursor);
+                    if (next && !queue_response(client, next, monotonic_seconds())) {
+                        close_client(&descriptors[i], &clients[i]);
+                        client = NULL;
+                    }
+                }
+            }
             if (!client)
                 available = true;
             descriptors[i] = (struct pollfd){
                 .fd = client && !client->working ? client->fd : -1,
-                .events = client && client->response ? POLLOUT : POLLIN
+                .events = client && client->response && !client->watching ? POLLOUT
+                    : client && client->response ? POLLIN | POLLOUT : POLLIN
             };
         }
         descriptors[0] = (struct pollfd){.fd = available ? listener : -1, .events = POLLIN};
-        if (poll(descriptors, POLL_COUNT, 1000) < 0) {
+        if (poll(descriptors, POLL_COUNT, poll_timeout) < 0) {
             if (errno == EINTR)
                 continue;
             perror("poll");
@@ -264,8 +292,11 @@ static int serve(int listener, struct workers *workers)
             if (!client)
                 continue;
             short events = descriptors[i].revents;
-            bool alive = now < client->deadline && !(events & (POLLERR | POLLNVAL));
-            if (alive && client->response && (events & (POLLOUT | POLLHUP)))
+            bool idle_watch = client->watching && !client->response;
+            bool alive = (idle_watch || now < client->deadline) && !(events & (POLLERR | POLLNVAL));
+            if (client->watching && (events & (POLLIN | POLLHUP)))
+                alive = false;
+            else if (alive && client->response && (events & (POLLOUT | POLLHUP)))
                 alive = send_output(workers, i, client, now);
             else if (alive && !client->response && (events & (POLLIN | POLLHUP)))
                 alive = receive_input(workers, i, client, now);
@@ -299,14 +330,18 @@ int main(int argc, char **argv)
     long web_port = 3001;
     const char *path = "evently-dev.sqlite3";
     const char *web_root = "public";
-    for (int index = 1; index < argc; index += 2) {
+    for (int index = 1; index < argc; ++index) {
+        if (strcmp(argv[index], "--trace-web") == 0) {
+            trace_web = true;
+            continue;
+        }
         if (index + 1 < argc && strcmp(argv[index], "--db") == 0
             && argv[index + 1][0] && strcmp(argv[index + 1], ":memory:") != 0) {
-            path = argv[index + 1];
+            path = argv[++index];
             continue;
         }
         if (index + 1 < argc && strcmp(argv[index], "--public-dir") == 0) {
-            web_root = argv[index + 1];
+            web_root = argv[++index];
             continue;
         }
         bool tcp_option = strcmp(argv[index], "--tcp-port") == 0;
@@ -319,11 +354,12 @@ int main(int argc, char **argv)
                     port = value;
                 else
                     web_port = value;
+                ++index;
                 continue;
             }
         }
         fprintf(stderr, "Usage: %s [--tcp-port 0-65535] [--http-port 0-65535]"
-                        " [--db sqlite-path] [--public-dir directory]\n", argv[0]);
+                        " [--db sqlite-path] [--public-dir directory] [--trace-web]\n", argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -366,7 +402,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     unsigned short http_port = (unsigned short)web_port;
-    struct http_server *http = http_start(path, web_root, &http_port);
+    struct http_server *http = http_start(path, web_root, &http_port, trace_web);
     if (!http) {
         fprintf(stderr, "Could not start Evently HTTP on port %ld, public directory: %s\n", web_port, web_root);
         close(fd);

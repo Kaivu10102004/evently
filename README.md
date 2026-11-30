@@ -89,6 +89,20 @@ Sau `register` hoặc `login`, truyền `data.token` vào trường `token` củ
 4. Tải lại web của chủ sự kiện và mở **Hộp thư → Xin tham gia**. Bấm **Duyệt yêu cầu**.
 5. Qua TCP, gọi `events` kèm token của khách. Kiểm tra sự kiện có `request:"accepted"` và `joined:true`.
 
+### Theo dõi web trực tiếp trong client TCP
+
+Khởi động server thử nghiệm với `--trace-web`, rồi chạy client ở một terminal khác:
+
+```bash
+./server-c/build/evently-server --http-port 3001 --tcp-port 4001 --db evently-dev.sqlite3 --trace-web
+```
+
+```bash
+./server-c/build/evently-tcp 4001 --watch
+```
+
+Mở hoặc tải lại trang [Sự kiện](http://127.0.0.1:3001/#events). Mỗi `POST /api` hiện hai dòng **CLIENT → SERVER** và **SERVER → CLIENT** với cùng số thứ tự. Luồng theo dõi hiện tên action và mã HTTP, giữ nội dung biểu mẫu, mật khẩu và token riêng tư. Dùng **DevTools → Network** khi cần đối chiếu payload hoặc response đầy đủ. Nhấn **Ctrl+C** để thoát chế độ xem.
+
 ### Dữ liệu demo cho bản C
 
 Chạy bản C với một file SQLite dành cho thử nghiệm, rồi mở terminal khác và truyền đúng đường dẫn file đang dùng:
